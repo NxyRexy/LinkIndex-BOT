@@ -64,7 +64,7 @@ async def set_channel(client: Bot, message: Message):
         await save_channel(channel_id)
         base64_invite = await save_encoded_link(channel_id)
         normal_link = f"https://t.me/{client.username}?start={base64_invite}"
-        base64_request = await encode(str(channel_id))
+        base64_request = encode(str(channel_id))
         await save_encoded_link2(channel_id, base64_request)
         request_link = f"https://t.me/{client.username}?start=req_{base64_request}"
         reply_text = (
@@ -219,7 +219,7 @@ async def send_request_page(client, message, channels, page, status_msg=None, ed
             continue
             
         try:
-            base64_request = await encode(str(channel_id))
+            base64_request = encode(str(channel_id))
             await save_encoded_link2(channel_id, base64_request)
             button_link = f"https://t.me/{client.username}?start=req_{base64_request}"
 
@@ -368,7 +368,7 @@ async def bulk_link(client: Bot, message: Message):
             chat = await client.get_chat(channel_id)
             base64_invite = await save_encoded_link(channel_id)
             normal_link = f"https://t.me/{client.username}?start={base64_invite}"
-            base64_request = await encode(str(channel_id))
+            base64_request = encode(str(channel_id))
             await save_encoded_link2(channel_id, base64_request)
             request_link = f"https://t.me/{client.username}?start=req_{base64_request}"
             reply_text += f"<b>{idx}. {chat.title} ({channel_id})</b>\n"
@@ -391,7 +391,7 @@ async def generate_link_command(client: Bot, message: Message):
         channel_id = sent_msg.id  # Use id as unique id for this link
         # Save encoded links
         base64_invite = await save_encoded_link(channel_id)
-        base64_request = await encode(str(channel_id))
+        base64_request = encode(str(channel_id))
         await save_encoded_link2(channel_id, base64_request)
         # Store the original link in the database
         from database.database import channels_collection
