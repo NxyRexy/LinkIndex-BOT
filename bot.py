@@ -7,6 +7,7 @@ from pyrogram.enums import ParseMode
 from config import API_HASH, APP_ID, LOGGER, TG_BOT_TOKEN, TG_BOT_WORKERS, PORT, OWNER_ID
 from plugins import web_server
 import pyrogram.utils
+import helper_func
 from aiohttp import web
 
 pyrogram.utils.MIN_CHANNEL_ID = -1009147483647
@@ -29,6 +30,7 @@ class Bot(Client):
 
     async def start(self, *args, **kwargs):
         await super().start()
+        helper_func.startup()
         usr_bot_me = await self.get_me()
         self.uptime = datetime.now()
 
@@ -58,6 +60,7 @@ class Bot(Client):
             self.LOGGER(__name__).error(f"Failed to start web server: {e}")
 
     async def stop(self, *args):
+        helper_func.shutdown()
         await super().stop()
         self.LOGGER(__name__).info("Bot stopped.")
 
