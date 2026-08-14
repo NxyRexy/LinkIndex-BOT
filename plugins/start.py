@@ -137,7 +137,7 @@ async def get_or_create_invite_link(client: Bot, channel_id: int, is_request: bo
     is_request_link = cached.get("is_request_link", is_request)
     created_at = cached.get("invite_link_created_at")
     
-    if invite_link and created_at and (current_time - created_at).total_seconds() < 240:
+    if invite_link and created_at and (current_time - created_at).total_seconds() < 570:
         return invite_link, is_request_link
 
     async with channel_locks[channel_id]:
@@ -146,14 +146,14 @@ async def get_or_create_invite_link(client: Bot, channel_id: int, is_request: bo
         is_request_link = cached.get("is_request_link", is_request)
         created_at = cached.get("invite_link_created_at")
         
-        if invite_link and created_at and (current_time - created_at).total_seconds() < 240:
+        if invite_link and created_at and (current_time - created_at).total_seconds() < 570:
             return invite_link, is_request_link
 
         if not invite_link:
             old_link_info = await get_current_invite_link(channel_id)
             if old_link_info:
                 link_created_time = await get_link_creation_time(channel_id)
-                if link_created_time and (current_time - link_created_time).total_seconds() < 240:
+                if link_created_time and (current_time - link_created_time).total_seconds() < 570:
                     invite_link = old_link_info["invite_link"]
                     is_request_link = old_link_info["is_request"]
                     if channel_id not in channel_cache:
@@ -184,7 +184,7 @@ async def get_or_create_invite_link(client: Bot, channel_id: int, is_request: bo
         channel_cache[channel_id]["is_request_link"] = is_request
         channel_cache[channel_id]["invite_link_created_at"] = current_time
         
-        asyncio.create_task(save_invite_link(channel_id, new_link, is_request))
+        create_safe_task(save_invite_link(channel_id, new_link, is_request))
         return new_link, is_request
 
 @Bot.on_message(filters.command('start') & filters.private)
@@ -192,7 +192,7 @@ async def start_command(client: Bot, message: Message):
     user_id = message.from_user.id
 
     # Non-blocking user recording
-    asyncio.create_task(add_user(user_id))
+    create_safe_task(add_user(user_id))
 
     text = message.text
     if len(text) > 7:
@@ -222,6 +222,7 @@ async def start_command(client: Bot, message: Message):
                 )
 
             user_name = message.from_user.first_name if message.from_user and message.from_user.first_name else "User"
+            user_name = escape_html(user_name)
 
             # Check if this is a /genlink link (original_link exists)
             original_link = channel_data.get("original_link") if channel_data else None
@@ -234,7 +235,16 @@ async def start_command(client: Bot, message: Message):
                     channel_cache[channel_id]["original_link"] = original_link
 
             chat_title = await get_chat_title_fast(client, channel_id, channel_data.get("title") if channel_data else None)
+            chat_title = escape_html(chat_title)
+        except Exception as e:
+            await message.reply_text(
+                "<b><blockquote expandable>Invalid or expired invite link.</b>",
+                parse_mode=ParseMode.HTML
+            )
+            print(f"Decoding error: {e}")
+            return
 
+        try:
             if original_link:
                 caption = (
                     f"<blockquote>✦ <b>Hᴇʟʟᴏ</b>, {user_name} ››</blockquote>\n\n"
@@ -272,14 +282,13 @@ async def start_command(client: Bot, message: Message):
             if sent_msg:
                 user_last_refresh[(user_id, sent_msg.id)] = datetime.now()
 
-            asyncio.create_task(revoke_invite_after_5_minutes(client, channel_id, invite_link, is_request_link))
+            create_safe_task(revoke_invite_after_5_minutes(client, channel_id, invite_link, is_request_link))
 
+        except FloodWait as e:
+            print(f"FloodWait in start: {e.value}s")
+            await asyncio.sleep(e.value + 1)
         except Exception as e:
-            await message.reply_text(
-                "<b><blockquote expandable>Invalid or expired invite link.</b>",
-                parse_mode=ParseMode.HTML
-            )
-            print(f"Decoding error: {e}")
+            print(f"Error sending start photo/link: {e}")
     else:
         inline_buttons = InlineKeyboardMarkup(
             [
@@ -314,43 +323,36 @@ async def not_joined(client: Client, message: Message):
     count = 0
 
     try:
-        all_channels = await db.show_channels()  # Should return list of (chat_id, mode) tuples
-        for total, chat_id in enumerate(all_channels, start=1):
-            mode = await db.get_channel_mode(chat_id)  # fetch mode 
-
-            await message.reply_chat_action(ChatAction.TYPING)
-
-            if not await is_sub(client, user_id, chat_id):
-                try:
+        from database.database import get_fsub_channels
+        all_channels = await get_fsub_channels()
+        for chat_id in all_channels:
+            try:
+                mode = await db.get_channel_mode(chat_id)  # fetch mode 
+                if not await is_sub(client, user_id, chat_id):
                     if chat_id in chat_data_cache:
                         data = chat_data_cache[chat_id]
                     else:
                         data = await client.get_chat(chat_id)
                         chat_data_cache[chat_id] = data
 
-                    name = data.title
+                    name = escape_html(data.title)
 
                     if mode == "on" and not data.username:
-                        invite = await client.create_chat_invite_link(
-                            chat_id=chat_id,
-                            creates_join_request=True,
-                            expire_date=datetime.utcnow() + timedelta(seconds=FSUB_LINK_EXPIRY) if FSUB_LINK_EXPIRY else None
-                            )
-                        link = invite.invite_link
+                        link, _ = await get_or_create_invite_link(client, chat_id, is_request=True)
                     else:
                         if data.username:
                             link = f"https://t.me/{data.username}"
                         else:
-                            invite = await client.create_chat_invite_link(
-                                chat_id=chat_id,
-                                expire_date=datetime.utcnow() + timedelta(seconds=FSUB_LINK_EXPIRY) if FSUB_LINK_EXPIRY else None)
-                            link = invite.invite_link
+                            link, _ = await get_or_create_invite_link(client, chat_id, is_request=False)
 
                     buttons.append([InlineKeyboardButton(text=name, url=link)])
                     count += 1
-                except Exception as e:
-                    print(f"Error with chat {chat_id}: {e}")
-                    return
+            except FloodWait as e:
+                print(f"FloodWait in not_joined: {e.value}s")
+                await asyncio.sleep(e.value + 1)
+            except Exception as e:
+                print(f"Error with chat {chat_id}: {e}")
+                continue
 
         # Retry Button
         try:
@@ -395,13 +397,13 @@ async def info(client: Bot, message: Message):
     
     ping_time = (end_time - start_time) * 1000
     
-    users = await full_userbase()
+    users_count = await total_users_count()
     now = datetime.now()
     delta = now - client.uptime
     bottime = get_readable_time(delta.seconds)
     
     await temp_msg.edit(
-        f"<b>Users: {len(users)}\n\nUptime: {bottime}\n\nPing: {ping_time:.2f} ms</b>",
+        f"<b>Users: {users_count}\n\nUptime: {bottime}\n\nPing: {ping_time:.2f} ms</b>",
         reply_markup=reply_markup,
         parse_mode=ParseMode.HTML
     )
@@ -433,9 +435,6 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         )
 
     elif data == "channels":
-        user = await client.get_users(OWNER_ID)
-        user_link = f"https://t.me/{user.username}" if user.username else f"tg://openmessage?user_id={OWNER_ID}" 
-        ownername = f"<a href={user_link}>{user.first_name}</a>" if user.first_name else f"<a href={user_link}>no name !</a>"
         await query.edit_message_media(
             InputMediaPhoto("https://envs.sh/Wdj.jpg", 
                             CHANNELS_TXT
@@ -480,21 +479,21 @@ async def cb_handler(client: Bot, query: CallbackQuery):
 
         now = datetime.now()
         cooldown_key = (user_id, msg_id) if msg_id else (user_id, channel_id)
-        if cooldown_key in user_last_refresh:
-            elapsed = (now - user_last_refresh[cooldown_key]).total_seconds()
-            if elapsed < 300:
-                remaining = int(300 - elapsed)
-                mins, secs = divmod(remaining, 60)
-                time_str = f"{mins}m {secs}s" if mins > 0 else f"{secs}s"
-                return await query.answer(
-                    f"⚠️ You can refresh once every 5 minutes!\nPlease wait {time_str}.",
-                    show_alert=True
-                )
-
-        user_last_refresh[cooldown_key] = now
         
         try:
             async with channel_locks[channel_id]:
+                if cooldown_key in user_last_refresh:
+                    elapsed = (now - user_last_refresh[cooldown_key]).total_seconds()
+                    if elapsed < 300:
+                        remaining = int(300 - elapsed)
+                        mins, secs = divmod(remaining, 60)
+                        time_str = f"{mins}m {secs}s" if mins > 0 else f"{secs}s"
+                        return await query.answer(
+                            f"⚠️ You can refresh once every 5 minutes!\nPlease wait {time_str}.",
+                            show_alert=True
+                        )
+
+                user_last_refresh[cooldown_key] = now
                 cached = channel_cache.get(channel_id, {})
                 old_link = cached.get("current_invite_link")
                 if not old_link:
@@ -521,7 +520,7 @@ async def cb_handler(client: Bot, query: CallbackQuery):
                 channel_cache[channel_id]["is_request_link"] = is_request
                 channel_cache[channel_id]["invite_link_created_at"] = now
                 
-                asyncio.create_task(save_invite_link(channel_id, invite_link, is_request))
+            create_safe_task(save_invite_link(channel_id, invite_link, is_request))
             
             button_text = "• ʀᴇǫᴜᴇsᴛ ᴛᴏ ᴊᴏɪɴ •" if is_request else "• ᴊᴏɪɴ ᴄʜᴀɴɴᴇʟ •"
             buttons = InlineKeyboardMarkup(
@@ -532,7 +531,7 @@ async def cb_handler(client: Bot, query: CallbackQuery):
             )
             await query.edit_message_reply_markup(reply_markup=buttons)
             await query.answer("✅ Link refreshed successfully!", show_alert=True)
-            asyncio.create_task(revoke_invite_after_5_minutes(client, channel_id, invite_link, is_request))
+            create_safe_task(revoke_invite_after_5_minutes(client, channel_id, invite_link, is_request))
         except Exception as e:
             print(f"Error refreshing link: {e}")
             await query.answer(f"Failed to refresh link: {e}", show_alert=True)
