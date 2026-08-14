@@ -24,7 +24,7 @@ async def add_user(user_id: int) -> bool:
         if existing_user:
             return False
         
-        await user_data.insert_one({'_id': user_id, 'created_at': datetime.utcnow()})
+        await user_data.insert_one({'_id': user_id, 'created_at': datetime.now()})
         return True
     except Exception as e:
         print(f"Error adding user {user_id}: {e}")
@@ -44,6 +44,14 @@ async def full_userbase() -> List[int]:
     except Exception as e:
         print(f"Error fetching userbase: {e}")
         return []
+
+async def total_users_count() -> int:
+    """Get the total count of users instantly."""
+    try:
+        return await user_data.count_documents({})
+    except Exception as e:
+        print(f"Error counting users: {e}")
+        return 0
 
 async def del_user(user_id: int) -> bool:
     """Delete a user from the database."""
@@ -108,7 +116,7 @@ async def save_channel(channel_id: int) -> bool:
                 "$set": {
                     "channel_id": channel_id,
                     "invite_link_expiry": None,
-                    "created_at": datetime.utcnow(),
+                    "created_at": datetime.now(),
                     "status": "active"
                 }
             },
@@ -159,7 +167,7 @@ async def save_encoded_link(channel_id: int) -> Optional[str]:
                 "$set": {
                     "encoded_link": encoded_link,
                     "status": "active",
-                    "updated_at": datetime.utcnow()
+                    "updated_at": datetime.now()
                 }
             },
             upsert=True
@@ -194,7 +202,7 @@ async def save_encoded_link2(channel_id: int, encoded_link: str) -> Optional[str
                 "$set": {
                     "req_encoded_link": encoded_link,
                     "status": "active",
-                    "updated_at": datetime.utcnow()
+                    "updated_at": datetime.now()
                 }
             },
             upsert=True
@@ -229,7 +237,7 @@ async def save_invite_link(channel_id: int, invite_link: str, is_request: bool) 
                 "$set": {
                     "current_invite_link": invite_link,
                     "is_request_link": is_request,
-                    "invite_link_created_at": datetime.utcnow(),
+                    "invite_link_created_at": datetime.now(),
                     "status": "active"
                 }
             },
@@ -281,13 +289,22 @@ async def add_fsub_channel(channel_id: int) -> bool:
         
         await fsub_channels_collection.insert_one({
             'channel_id': channel_id,
-            'created_at': datetime.utcnow(),
+            'created_at': datetime.now(),
             'status': 'active'
         })
         return True
     except Exception as e:
         print(f"Error adding FSub channel {channel_id}: {e}")
         return False
+
+async def get_fsub_channels() -> List[int]:
+    """Get all active FSub channel IDs."""
+    try:
+        channels = await fsub_channels_collection.find({"status": "active"}).to_list(None)
+        return [ch["channel_id"] for ch in channels if "channel_id" in ch]
+    except Exception as e:
+        print(f"Error fetching FSub channels: {e}")
+        return []
 
 async def remove_fsub_channel(channel_id: int) -> bool:
     """Remove a channel from the FSub list."""
