@@ -58,6 +58,11 @@ USER_REPLY_TEXT = "ғᴜᴄᴋ ʏᴏᴜ, ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴍʏ ᴍᴀ
 # Logging
 LOG_FILE_NAME = "links-sharingbot.txt"
 DATABASE_CHANNEL = int(os.environ.get("DATABASE_CHANNEL", "-1004302336045")) # Channel where user links are stored
+
+# Force Sub Constants
+FORCE_PIC = os.environ.get("FORCE_PIC", "https://telegra.ph/file/f3d3aff9ec422158feb05-d2180e3665e0ac4d32.jpg")
+FORCE_MSG = os.environ.get("FORCE_MSG", "<b>Hello {first},\n\nYou must join our channel to use this bot!</b>")
+FSUB_LINK_EXPIRY = int(os.environ.get("FSUB_LINK_EXPIRY", "300"))
 #--- ---- ---- --- --- --- - -- -  - - - - - - - - - - - --  - -
 
 try:
