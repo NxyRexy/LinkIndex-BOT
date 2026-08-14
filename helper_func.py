@@ -4,12 +4,13 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Dict, Any, Callable, TypeVar, Coroutine, Tuple, Optional
-from loguru import logger
 from pyrogram import filters
 from pyrogram.types import Message
 import config
-from config import OWNER_ID
+from config import OWNER_ID, LOGGER
 from database.database import is_admin
+
+logger = LOGGER(__name__)
 
 # ----------------- CONSTANTS -----------------
 BASE64_ENCODING = "utf-8"
@@ -246,3 +247,38 @@ def get_readable_time(seconds: int) -> str:
         parts.append(f"{seconds}s")
 
     return ":".join(parts)
+
+import html
+from pyrogram.errors import UserNotParticipant
+from pyrogram.enums import ChatMemberStatus
+
+def escape_html(text: str) -> str:
+    if not text:
+        return ""
+    return html.escape(str(text))
+
+def create_safe_task(coro):
+    """Run an asyncio task and log unhandled exceptions."""
+    task = asyncio.create_task(coro)
+    def handle_exception(task):
+        try:
+            task.result()
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            logger.error(f"Task exception was never retrieved: {e}", exc_info=True)
+    task.add_done_callback(handle_exception)
+    return task
+
+async def is_sub(client, user_id: int, channel_id: int) -> bool:
+    """Check if user is a member of the given channel."""
+    try:
+        member = await client.get_chat_member(channel_id, user_id)
+        if member.status in [ChatMemberStatus.LEFT, ChatMemberStatus.BANNED]:
+            return False
+        return True
+    except UserNotParticipant:
+        return False
+    except Exception as e:
+        logger.error(f"Error checking sub for {user_id} in {channel_id}: {e}")
+        return False
