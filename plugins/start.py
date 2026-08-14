@@ -2,16 +2,13 @@
 import asyncio
 import base64
 import time
-from asyncio import Lock
+from asyncio import Lock, sleep
 from collections import defaultdict
 from pyrogram import Client, filters
 from pyrogram.enums import ParseMode, ChatMemberStatus, ChatAction
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, InputMediaPhoto
 from pyrogram.errors import FloodWait, UserNotParticipant, UserIsBlocked, InputUserDeactivated
 import os
-import asyncio
-from asyncio import sleep
-from asyncio import Lock
 import random 
 
 from bot import Bot
@@ -23,42 +20,16 @@ from helper_func import *
 
 # Create a lock dictionary for each channel to prevent concurrent link generation
 channel_locks = defaultdict(asyncio.Lock)
+chat_data_cache = {}
+user_last_refresh = {}
 
-user_banned_until = {}
-
-# Broadcast variables
-cancel_lock = asyncio.Lock()
-is_canceled = False
+LINK_PIC = "https://i.ibb.co/399FsSc9/photo-2026-08-14-12-55-56-7673871930948059164.jpg"
 
 @Bot.on_message(filters.command('start') & filters.private)
 async def start_command(client: Bot, message: Message):
     user_id = message.from_user.id
 
-    if user_id in user_banned_until:
-        if datetime.now() < user_banned_until[user_id]:
-            return await message.reply_text(
-                "<b><blockquote expandable>You are temporarily banned from using commands due to spamming. Try again later.</b>",
-                parse_mode=ParseMode.HTML
-            )
-            
     await add_user(user_id)
-
-   # ✅ Check Force Subscription
-    #if not await is_subscribed(client, user_id):
-        #await temp.delete()
-        #return await not_joined(client, message)
-
-# 
-    # Check FSub requirements
-   #  fsub_channels = await get_fsub_channels()
-   #  if fsub_channels:
-    #     is_subscribed, subscription_message, subscription_buttons = await check_subscription_status(client, user_id, fsub_channels)
-   #      if not is_subscribed:
-    #         return await message.reply_text(
-    #             subscription_message,
-    #             reply_markup=subscription_buttons,
-    #             parse_mode=ParseMode.HTML
-     #        )
 
     text = message.text
     if len(text) > 7:
@@ -78,18 +49,57 @@ async def start_command(client: Bot, message: Message):
                     parse_mode=ParseMode.HTML
                 )
 
+            user_name = message.from_user.first_name if message.from_user and message.from_user.first_name else "User"
+
+            # Get channel title
+            chat_title = "Channel"
+            try:
+                if channel_id in chat_data_cache:
+                    chat_title = chat_data_cache[channel_id].title
+                else:
+                    chat = await client.get_chat(channel_id)
+                    chat_data_cache[channel_id] = chat
+                    if chat and chat.title:
+                        chat_title = chat.title
+            except Exception as e:
+                try:
+                    if DATABASE_CHANNEL in chat_data_cache:
+                        chat_title = chat_data_cache[DATABASE_CHANNEL].title
+                    else:
+                        db_chat = await client.get_chat(DATABASE_CHANNEL)
+                        chat_data_cache[DATABASE_CHANNEL] = db_chat
+                        if db_chat and db_chat.title:
+                            chat_title = db_chat.title
+                except Exception:
+                    pass
+
             # Check if this is a /genlink link (original_link exists)
             from database.database import get_original_link
             original_link = await get_original_link(channel_id)
             if original_link:
+                caption = (
+                    f"<blockquote>✦ <b>Hᴇʟʟᴏ</b>, {user_name} ››</blockquote>\n\n"
+                    f"◍ <b>Hᴇʀᴇ ɪs ʏᴏᴜʀ ʟɪɴᴋ ғᴏʀ</b>\n"
+                    f"「 {chat_title} 」\n\n"
+                    f"<blockquote><b>⧗ ʟɪɴᴋ ᴇxᴘɪʀᴇs ɪɴ 9 ᴍɪɴ..</b> ↻ ᴄʟɪᴄᴋ ʀᴇʟᴏᴀᴅ ɪғ ɪᴛ ᴇxᴘɪʀᴇs.</blockquote>"
+                )
                 button = InlineKeyboardMarkup(
                     [[InlineKeyboardButton("• Proceed to Link •", url=original_link)]]
                 )
-                return await message.reply_text(
-                    "<b><blockquote expandable>ʜᴇʀᴇ ɪs ʏᴏᴜʀ ʟɪɴᴋ! ᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ᴛᴏ ᴘʀᴏᴄᴇᴇᴅ</b>",
-                    reply_markup=button,
-                    parse_mode=ParseMode.HTML
-                )
+                try:
+                    return await message.reply_photo(
+                        photo=LINK_PIC,
+                        caption=caption,
+                        reply_markup=button,
+                        parse_mode=ParseMode.HTML
+                    )
+                except Exception as e:
+                    print(f"Error sending direct link photo: {e}")
+                    return await message.reply_text(
+                        caption,
+                        reply_markup=button,
+                        parse_mode=ParseMode.HTML
+                    )
 
             # Use a lock for this channel to prevent concurrent link generation
             async with channel_locks[channel_id]:
@@ -133,28 +143,34 @@ async def start_command(client: Bot, message: Message):
                     await save_invite_link(channel_id, invite_link, is_request_link)
 
             button_text = "• ʀᴇǫᴜᴇsᴛ ᴛᴏ ᴊᴏɪɴ •" if is_request_link else "• ᴊᴏɪɴ ᴄʜᴀɴɴᴇʟ •"
-            button = InlineKeyboardMarkup([[InlineKeyboardButton(button_text, url=invite_link)]])
-
-            wait_msg = await message.reply_text(
-                "⏳",
-                parse_mode=ParseMode.HTML
-            )
-            
-            await wait_msg.delete()
-            
-            await message.reply_text(
-                "<b><blockquote expandable>ʜᴇʀᴇ ɪs ʏᴏᴜʀ ʟɪɴᴋ! ᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ᴛᴏ ᴘʀᴏᴄᴇᴇᴅ</b>",
-                reply_markup=button,
-                parse_mode=ParseMode.HTML
+            button = InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton(button_text, url=invite_link)],
+                    [InlineKeyboardButton("↻ ʀᴇʟᴏᴀᴅ", callback_data=f"refresh_{channel_id}_{1 if is_request_link else 0}")]
+                ]
             )
 
-            note_msg = await message.reply_text(
-                "<u><b>Note: If the link is expired, please click the post link again to get a new one.</b></u>",
-                parse_mode=ParseMode.HTML
+            caption = (
+                f"<blockquote>✦ <b>Hᴇʟʟᴏ</b>, {user_name} ››</blockquote>\n\n"
+                f"◍ <b>Hᴇʀᴇ ɪs ʏᴏᴜʀ ʟɪɴᴋ ғᴏʀ</b>\n"
+                f"「 {chat_title} 」\n\n"
+                f"<blockquote><b>⧗ ʟɪɴᴋ ᴇxᴘɪʀᴇs ɪɴ 9 ᴍɪɴ..</b> ↻ ᴄʟɪᴄᴋ ʀᴇʟᴏᴀᴅ ɪғ ɪᴛ ᴇxᴘɪʀᴇs.</blockquote>"
             )
 
-            # Auto-delete the note message after 5 minutes
-            asyncio.create_task(delete_after_delay(note_msg, 300))
+            try:
+                await message.reply_photo(
+                    photo=LINK_PIC,
+                    caption=caption,
+                    reply_markup=button,
+                    parse_mode=ParseMode.HTML
+                )
+            except Exception as e:
+                print(f"Error sending link photo: {e}")
+                await message.reply_text(
+                    caption,
+                    reply_markup=button,
+                    parse_mode=ParseMode.HTML
+                )
 
             asyncio.create_task(revoke_invite_after_5_minutes(client, channel_id, invite_link, is_request_link))
 
@@ -298,37 +314,7 @@ async def close_callback(client: Bot, callback_query):
     await callback_query.answer()
     await callback_query.message.delete()
 
-@Bot.on_callback_query(filters.regex("check_sub"))
-async def check_sub_callback(client: Bot, callback_query: CallbackQuery):
-    user_id = callback_query.from_user.id
-    fsub_channels = await get_fsub_channels()
-    
-    if not fsub_channels:
-        await callback_query.message.edit_text(
-            "<b>No FSub channels configured!</b>",
-            parse_mode=ParseMode.HTML
-        )
-        return
-    
-    is_subscribed, subscription_message, subscription_buttons = await check_subscription_status(client, user_id, fsub_channels)
-    if is_subscribed:
-        await callback_query.message.edit_text(
-            "<b>You are subscribed to all required channels! Use /start to proceed.</b>",
-            parse_mode=ParseMode.HTML
-        )
-    else:
-        await callback_query.message.edit_text(
-            subscription_message,
-            reply_markup=subscription_buttons,
-            parse_mode=ParseMode.HTML
-        )
-
 WAIT_MSG = "<b>Processing...</b>"
-
-REPLY_ERROR = """Usᴇ ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴀs ᴀ ʀᴇᴘʟʏ ᴛᴏ ᴀɴʏ Tᴇʟᴇɢʀᴀᴍ ᴍᴇssᴀɢᴇ ᴡɪᴛʜᴏᴜᴛ ᴀɴʏ sᴘᴀᴄᴇs."""
-# Define a global variable to store the cancel state
-is_canceled = False
-cancel_lock = Lock()
 
 @Bot.on_message(filters.command('status') & filters.private & is_owner_or_admin)
 async def info(client: Bot, message: Message):   
@@ -350,200 +336,6 @@ async def info(client: Bot, message: Message):
         reply_markup=reply_markup,
         parse_mode=ParseMode.HTML
     )
-
-#--------------------------------------------------------------[[ADMIN COMMANDS]]---------------------------------------------------------------------------#
-# Handler for the /cancel command
-@Bot.on_message(filters.command('cancel') & filters.private & is_owner_or_admin)
-async def cancel_broadcast(client: Bot, message: Message):
-    global is_canceled
-    async with cancel_lock:
-        is_canceled = True
-
-@Bot.on_message(filters.private & filters.command('broadcast') & is_owner_or_admin)
-async def broadcast(client: Bot, message: Message):
-    global is_canceled
-    args = message.text.split()[1:]
-
-    if not message.reply_to_message:
-        msg = await message.reply(
-            "Reply to a message to broadcast.\n\nUsage examples:\n"
-            "`/broadcast normal`\n"
-            "`/broadcast pin`\n"
-            "`/broadcast delete 30`\n"
-            "`/broadcast pin delete 30`\n"
-            "`/broadcast silent`\n"
-        )
-        await asyncio.sleep(8)
-        return await msg.delete()
-
-    # Defaults
-    do_pin = False
-    do_delete = False
-    duration = 0
-    silent = False
-    mode_text = []
-
-    i = 0
-    while i < len(args):
-        arg = args[i].lower()
-        if arg == "pin":
-            do_pin = True
-            mode_text.append("PIN")
-        elif arg == "delete":
-            do_delete = True
-            try:
-                duration = int(args[i + 1])
-                i += 1
-            except (IndexError, ValueError):
-                return await message.reply("<b>Provide valid duration for delete mode.</b>\nUsage: `/broadcast delete 30`")
-            mode_text.append(f"DELETE({duration}s)")
-        elif arg == "silent":
-            silent = True
-            mode_text.append("SILENT")
-        else:
-            mode_text.append(arg.upper())
-        i += 1
-
-    if not mode_text:
-        mode_text.append("NORMAL")
-
-    # Reset cancel flag
-    async with cancel_lock:
-        is_canceled = False
-
-    query = await full_userbase()
-    broadcast_msg = message.reply_to_message
-    total = len(query)
-    successful = blocked = deleted = unsuccessful = 0
-
-    pls_wait = await message.reply(f"<i>Broadcasting in <b>{' + '.join(mode_text)}</b> mode...</i>")
-
-    bar_length = 20
-    progress_bar = ''
-    last_update_percentage = 0
-    update_interval = 0.05  # 5%
-
-    for i, chat_id in enumerate(query, start=1):
-        async with cancel_lock:
-            if is_canceled:
-                await pls_wait.edit(f"›› BROADCAST ({' + '.join(mode_text)}) CANCELED ❌")
-                return
-
-        try:
-            sent_msg = await broadcast_msg.copy(chat_id, disable_notification=silent)
-
-            if do_pin:
-                await client.pin_chat_message(chat_id, sent_msg.id, both_sides=True)
-            if do_delete:
-                asyncio.create_task(auto_delete(sent_msg, duration))
-
-            successful += 1
-        except FloodWait as e:
-            await asyncio.sleep(e.x)
-            try:
-                sent_msg = await broadcast_msg.copy(chat_id, disable_notification=silent)
-                if do_pin:
-                    await client.pin_chat_message(chat_id, sent_msg.id, both_sides=True)
-                if do_delete:
-                    asyncio.create_task(auto_delete(sent_msg, duration))
-                successful += 1
-            except:
-                unsuccessful += 1
-        except UserIsBlocked:
-            await del_user(chat_id)
-            blocked += 1
-        except InputUserDeactivated:
-            await del_user(chat_id)
-            deleted += 1
-        except:
-            unsuccessful += 1
-            await del_user(chat_id)
-
-        # Progress
-        percent_complete = i / total
-        if percent_complete - last_update_percentage >= update_interval or last_update_percentage == 0:
-            num_blocks = int(percent_complete * bar_length)
-            progress_bar = "●" * num_blocks + "○" * (bar_length - num_blocks)
-            status_update = f"""<b>›› BROADCAST ({' + '.join(mode_text)}) IN PROGRESS...
-
-<blockquote>⏳:</b> [{progress_bar}] <code>{percent_complete:.0%}</code></blockquote>
-
-<b>›› Total Users: <code>{total}</code>
-›› Successful: <code>{successful}</code>
-›› Blocked: <code>{blocked}</code>
-›› Deleted: <code>{deleted}</code>
-›› Unsuccessful: <code>{unsuccessful}</code></b>
-
-<i>➪ To stop broadcasting click: <b>/cancel</b></i>"""
-            await pls_wait.edit(status_update)
-            last_update_percentage = percent_complete
-
-    # Final status
-    final_status = f"""<b>›› BROADCAST ({' + '.join(mode_text)}) COMPLETED ✅
-
-<blockquote>Dᴏɴᴇ:</b> [{progress_bar}] {percent_complete:.0%}</blockquote>
-
-<b>›› Total Users: <code>{total}</code>
-›› Successful: <code>{successful}</code>
-›› Blocked: <code>{blocked}</code>
-›› Deleted: <code>{deleted}</code>
-›› Unsuccessful: <code>{unsuccessful}</code></b>"""
-    return await pls_wait.edit(final_status)
-
-
-# helper for delete mode
-async def auto_delete(sent_msg, duration):
-    await asyncio.sleep(duration)
-    try:
-        await sent_msg.delete()
-    except:
-        pass
-
-
-#----------------------------------
-
-user_message_count = {}
-user_banned_until = {}
-
-MAX_MESSAGES = 3
-TIME_WINDOW = timedelta(seconds=10)
-BAN_DURATION = timedelta(hours=1)
-
-"""
-
-@Bot.on_message(filters.private)
-async def monitor_messages(client: Bot, message: Message):
-    user_id = message.from_user.id
-    now = datetime.now()
-
-    if message.text and message.text.startswith("/"):
-        return
-
-    if user_id in ADMINS:
-        return 
-
-    if user_id in user_banned_until and now < user_banned_until[user_id]:
-        await message.reply_text(
-            "<b><blockquote expandable>You are temporarily banned from using commands due to spamming. Try again later.</b>",
-            parse_mode=ParseMode.HTML
-        )
-        return
-
-    if user_id not in user_message_count:
-        user_message_count[user_id] = []
-
-    user_message_count[user_id].append(now)
-    user_message_count[user_id] = [time for time in user_message_count[user_id] if now - time <= TIME_WINDOW]
-
-    if len(user_message_count[user_id]) > MAX_MESSAGES:
-        user_banned_until[user_id] = now + BAN_DURATION
-        await message.reply_text(
-            "<b><blockquote expandable>You are temporarily banned from using commands due to spamming. Try again later.</b>",
-            parse_mode=ParseMode.HTML
-        )
-        return
-
-"""
 
 @Bot.on_callback_query()
 async def cb_handler(client: Bot, query: CallbackQuery):
@@ -607,62 +399,60 @@ async def cb_handler(client: Bot, query: CallbackQuery):
                 parse_mode=ParseMode.HTML
             )
 
-
-    elif data.startswith("rfs_ch_"):
-        cid = int(data.split("_")[2])
+    elif data.startswith("refresh_"):
+        user_id = query.from_user.id
         try:
-            chat = await client.get_chat(cid)
-            mode = await db.get_channel_mode(cid)
-            status = "🟢 ᴏɴ" if mode == "on" else "🔴 ᴏғғ"
-            new_mode = "ᴏғғ" if mode == "on" else "on"
-            buttons = [
-                [InlineKeyboardButton(f"ʀᴇǫ ᴍᴏᴅᴇ {'OFF' if mode == 'on' else 'ON'}", callback_data=f"rfs_toggle_{cid}_{new_mode}")],
-                [InlineKeyboardButton("‹ ʙᴀᴄᴋ", callback_data="fsub_back")]
-            ]
-            await query.message.edit_text(
-                f"Channel: {chat.title}\nCurrent Force-Sub Mode: {status}",
-                reply_markup=InlineKeyboardMarkup(buttons)
+            parts = data.split("_")
+            channel_id = int(parts[1])
+            is_request = bool(int(parts[2]))
+        except Exception as e:
+            return await query.answer("Invalid request!", show_alert=True)
+
+        now = datetime.now()
+        cooldown_key = (user_id, channel_id)
+        if cooldown_key in user_last_refresh:
+            elapsed = (now - user_last_refresh[cooldown_key]).total_seconds()
+            if elapsed < 300:
+                remaining = int(300 - elapsed)
+                mins, secs = divmod(remaining, 60)
+                time_str = f"{mins}m {secs}s" if mins > 0 else f"{secs}s"
+                return await query.answer(
+                    f"⚠️ You can refresh once every 5 minutes!\nPlease wait {time_str}.",
+                    show_alert=True
+                )
+
+        user_last_refresh[cooldown_key] = now
+        
+        try:
+            async with channel_locks[channel_id]:
+                old_link_info = await get_current_invite_link(channel_id)
+                if old_link_info:
+                    try:
+                        await client.revoke_chat_invite_link(channel_id, old_link_info["invite_link"])
+                    except Exception as e:
+                        print(f"Failed to revoke old link during refresh: {e}")
+                
+                invite = await client.create_chat_invite_link(
+                    chat_id=channel_id,
+                    expire_date=now + timedelta(minutes=10),
+                    creates_join_request=is_request
+                )
+                invite_link = invite.invite_link
+                await save_invite_link(channel_id, invite_link, is_request)
+            
+            button_text = "• ʀᴇǫᴜᴇsᴛ ᴛᴏ ᴊᴏɪɴ •" if is_request else "• ᴊᴏɪɴ ᴄʜᴀɴɴᴇʟ •"
+            buttons = InlineKeyboardMarkup(
+                [
+                    [InlineKeyboardButton(button_text, url=invite_link)],
+                    [InlineKeyboardButton("↻ ʀᴇʟᴏᴀᴅ", callback_data=f"refresh_{channel_id}_{1 if is_request else 0}")]
+                ]
             )
-        except Exception:
-            await query.answer("Failed to fetch channel info", show_alert=True)
-
-    elif data.startswith("rfs_toggle_"):
-        cid, action = data.split("_")[2:]
-        cid = int(cid)
-        mode = "on" if action == "on" else "off"
-
-        await db.set_channel_mode(cid, mode)
-        await query.answer(f"Force-Sub set to {'ON' if mode == 'on' else 'OFF'}")
-
-        # Refresh the same channel's mode view
-        chat = await client.get_chat(cid)
-        status = "🟢 ON" if mode == "on" else "🔴 OFF"
-        new_mode = "off" if mode == "on" else "on"
-        buttons = [
-            [InlineKeyboardButton(f"ʀᴇǫ ᴍᴏᴅᴇ {'OFF' if mode == 'on' else 'ON'}", callback_data=f"rfs_toggle_{cid}_{new_mode}")],
-            [InlineKeyboardButton("‹ ʙᴀᴄᴋ", callback_data="fsub_back")]
-        ]
-        await query.message.edit_text(
-            f"Channel: {chat.title}\nCurrent Force-Sub Mode: {status}",
-            reply_markup=InlineKeyboardMarkup(buttons)
-        )
-
-    elif data == "fsub_back":
-        channels = await db.show_channels()
-        buttons = []
-        for cid in channels:
-            try:
-                chat = await client.get_chat(cid)
-                mode = await db.get_channel_mode(cid)
-                status = "🟢" if mode == "on" else "🔴"
-                buttons.append([InlineKeyboardButton(f"{status} {chat.title}", callback_data=f"rfs_ch_{cid}")])
-            except:
-                continue
-
-        await query.message.edit_text(
-            "sᴇʟᴇᴄᴛ ᴀ ᴄʜᴀɴɴᴇʟ ᴛᴏ ᴛᴏɢɢʟᴇ ɪᴛs ғᴏʀᴄᴇ-sᴜʙ ᴍᴏᴅᴇ:",
-            reply_markup=InlineKeyboardMarkup(buttons)
-        )
+            await query.edit_message_reply_markup(reply_markup=buttons)
+            await query.answer("✅ Link refreshed successfully!", show_alert=True)
+            asyncio.create_task(revoke_invite_after_5_minutes(client, channel_id, invite_link, is_request))
+        except Exception as e:
+            print(f"Error refreshing link: {e}")
+            await query.answer(f"Failed to refresh link: {e}", show_alert=True)
 
 def delete_after_delay(msg, delay):
     async def inner():
