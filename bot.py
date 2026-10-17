@@ -2,19 +2,30 @@
 import asyncio
 import sys
 from datetime import datetime
+from aiohttp import web
 from pyrogram import Client
 from pyrogram.enums import ParseMode
-from config import API_HASH, APP_ID, LOGGER, TG_BOT_TOKEN, TG_BOT_WORKERS, PORT, OWNER_ID
-from plugins import web_server
 import pyrogram.utils
+from config import API_HASH, APP_ID, LOGGER, TG_BOT_TOKEN, TG_BOT_WORKERS, PORT, OWNER_ID
 import helper_func
-from aiohttp import web
 
 pyrogram.utils.MIN_CHANNEL_ID = -1009147483647
 
 name = """
 Links Sharing Started
 """
+
+# Web server setup
+routes = web.RouteTableDef()
+
+@routes.get("/", allow_head=True)
+async def root_route_handler(request):
+    return web.json_response("Bot is Running")
+
+async def web_server():
+    web_app = web.Application(client_max_size=30000000)
+    web_app.add_routes(routes)
+    return web_app
 
 class Bot(Client):
     def __init__(self):
