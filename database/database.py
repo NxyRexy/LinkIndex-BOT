@@ -276,53 +276,170 @@ async def get_link_creation_time(channel_id: int):
         print(f"Error fetching link creation time for channel {channel_id}: {e}")
         return None
 
-async def add_fsub_channel(channel_id: int) -> bool:
-    """Add a channel to the FSub list."""
-    if not isinstance(channel_id, int):
-        print(f"Invalid channel_id: {channel_id}")
-        return False
-    
-    try:
-        existing_channel = await fsub_channels_collection.find_one({'channel_id': channel_id})
-        if existing_channel:
+# ─────────────────────────────────────────────────────────────
+# ForceSub Database Layer & Rexy Interface
+# ─────────────────────────────────────────────────────────────
+
+fsub_meta = database["fsub_meta"]
+fsub_join_requests = database["fsub_join_requests"]
+
+class Rexy:
+    @staticmethod
+    async def ensure_indexes():
+        try:
+            await fsub_join_requests.create_index([("channel_id", 1), ("user_id", 1)], unique=True)
+            await fsub_channels_collection.create_index("channel_id", unique=True)
+        except Exception:
+            pass
+
+    @staticmethod
+    async def show_channels() -> List[int]:
+        try:
+            channels = await fsub_channels_collection.find({"status": "active"}).to_list(None)
+            return [ch["channel_id"] for ch in channels if "channel_id" in ch]
+        except Exception as e:
+            print(f"Error fetching FSub channels: {e}")
+            return []
+
+    @staticmethod
+    async def channel_exist(cid: int) -> bool:
+        ch = await fsub_channels_collection.find_one({"channel_id": cid, "status": "active"})
+        return bool(ch)
+
+    @staticmethod
+    async def add_channel(cid: int) -> bool:
+        try:
+            existing = await fsub_channels_collection.find_one({'channel_id': cid})
+            if existing:
+                await fsub_channels_collection.update_one(
+                    {'channel_id': cid},
+                    {'$set': {'status': 'active', 'updated_at': datetime.now()}}
+                )
+                return True
+            await fsub_channels_collection.insert_one({
+                'channel_id': cid,
+                'created_at': datetime.now(),
+                'status': 'active',
+                'mode': 'off'
+            })
+            return True
+        except Exception as e:
+            print(f"Error adding FSub channel {cid}: {e}")
             return False
-        
-        await fsub_channels_collection.insert_one({
-            'channel_id': channel_id,
-            'created_at': datetime.now(),
-            'status': 'active'
-        })
-        return True
-    except Exception as e:
-        print(f"Error adding FSub channel {channel_id}: {e}")
-        return False
+
+    @staticmethod
+    async def rem_channel(cid: int) -> bool:
+        try:
+            result = await fsub_channels_collection.delete_one({'channel_id': cid})
+            return result.deleted_count > 0
+        except Exception as e:
+            print(f"Error removing FSub channel {cid}: {e}")
+            return False
+
+    @staticmethod
+    async def get_request_fsub() -> bool:
+        doc = await fsub_meta.find_one({"_id": "request_fsub"})
+        return bool(doc.get("enabled", False)) if doc else False
+
+    @staticmethod
+    async def set_request_fsub(enabled: bool) -> None:
+        await fsub_meta.update_one(
+            {"_id": "request_fsub"},
+            {"$set": {"enabled": bool(enabled)}},
+            upsert=True
+        )
+
+    @staticmethod
+    async def get_channel_mode(cid: int) -> str:
+        doc = await fsub_channels_collection.find_one({"channel_id": cid})
+        return doc.get("mode", "off") if doc else "off"
+
+    @staticmethod
+    async def set_channel_mode(cid: int, mode: str) -> None:
+        await fsub_channels_collection.update_one(
+            {"channel_id": cid},
+            {"$set": {"mode": mode}},
+            upsert=True
+        )
+
+    @staticmethod
+    async def req_user(cid: int, uid: int) -> None:
+        await fsub_join_requests.update_one(
+            {"channel_id": cid, "user_id": uid},
+            {"$set": {"created_at": datetime.now()}},
+            upsert=True
+        )
+
+    @staticmethod
+    async def del_req_user(cid: int, uid: int) -> None:
+        await fsub_join_requests.delete_one({"channel_id": cid, "user_id": uid})
+
+    @staticmethod
+    async def req_user_exist(cid: int, uid: int) -> bool:
+        doc = await fsub_join_requests.find_one({"channel_id": cid, "user_id": uid})
+        return bool(doc)
+
+# Backwards compatibility wrappers
+async def add_fsub_channel(channel_id: int) -> bool:
+    return await Rexy.add_channel(channel_id)
 
 async def get_fsub_channels() -> List[int]:
-    """Get all active FSub channel IDs."""
-    try:
-        channels = await fsub_channels_collection.find({"status": "active"}).to_list(None)
-        return [ch["channel_id"] for ch in channels if "channel_id" in ch]
-    except Exception as e:
-        print(f"Error fetching FSub channels: {e}")
-        return []
+    return await Rexy.show_channels()
 
 async def remove_fsub_channel(channel_id: int) -> bool:
-    """Remove a channel from the FSub list."""
-    try:
-        result = await fsub_channels_collection.delete_one({'channel_id': channel_id})
-        return result.deleted_count > 0
-    except Exception as e:
-        print(f"Error removing FSub channel {channel_id}: {e}")
-        return False
+    return await Rexy.rem_channel(channel_id)
 
-async def get_fsub_channels() -> List[int]:
-    """Get all active FSub channel IDs."""
-    try:
-        channels = await fsub_channels_collection.find({'status': 'active'}).to_list(None)
-        return [channel['channel_id'] for channel in channels]
-    except Exception as e:
-        print(f"Error fetching FSub channels: {e}")
-        return []
+class DARKXSIDE78:
+    @staticmethod
+    async def is_admin(user_id: int) -> bool:
+        return await is_admin(user_id)
+
+    @staticmethod
+    async def get_admin_ids() -> List[int]:
+        return await list_admins()
+
+    @staticmethod
+    async def add_admin(uid: int, actor_id: int = 0, username: str = "", first_name: str = "") -> bool:
+        admins_col = database['admins']
+        try:
+            uid = int(uid)
+            doc = {
+                '_id': uid,
+                'user_id': uid,
+                'added_by': actor_id,
+                'username': username or "",
+                'first_name': first_name or "",
+                'created_at': datetime.now()
+            }
+            await admins_col.update_one({'_id': uid}, {'$set': doc}, upsert=True)
+            return True
+        except Exception as e:
+            print(f"Error adding admin {uid}: {e}")
+            return False
+
+    @staticmethod
+    async def remove_admin(uid: int) -> bool:
+        return await remove_admin(uid)
+
+    @staticmethod
+    async def remove_admins_batch(uids: List[int]) -> int:
+        admins_col = database['admins']
+        try:
+            res = await admins_col.delete_many({'_id': {'$in': [int(u) for u in uids]}})
+            return res.deleted_count
+        except Exception as e:
+            print(f"Error batch removing admins: {e}")
+            return 0
+
+    @staticmethod
+    async def remove_all_admins() -> int:
+        admins_col = database['admins']
+        try:
+            res = await admins_col.delete_many({})
+            return res.deleted_count
+        except Exception as e:
+            print(f"Error removing all admins: {e}")
+            return 0
 
 async def get_original_link(channel_id: int) -> Optional[str]:
     """Get the original link stored for a channel (used by /genlink)."""
