@@ -11,7 +11,7 @@
 # ==================== REXY V14 PRO — REQUIREMENTS ====================
 
 # Core Telegram
-kurigram==2.2.24        
+kurigram==2.2.26     
 WarpCrypto==2.0.4           
 
 # Database
