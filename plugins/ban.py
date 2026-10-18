@@ -26,7 +26,7 @@ from functools import wraps
 
 from pymongo.errors import PyMongoError, ServerSelectionTimeoutError, OperationFailure
 from pyrogram import Client, filters
-from pyrogram.enums import ChatAction, ParseMode
+from pyrogram.enums import ChatAction, ParseMode, ButtonStyle
 from pyrogram.errors import (
     FloodWait,
     MessageNotModified,
@@ -273,7 +273,7 @@ async def safe_delete_message(message: Union[Message, CallbackQuery]) -> bool:
 
 def close_btn() -> InlineKeyboardMarkup:
     """Builds standard close button matching admin and forcesub layout."""
-    return InlineKeyboardMarkup([[InlineKeyboardButton("Cʟᴏsᴇ", callback_data="ban:close:root:none")]])
+    return InlineKeyboardMarkup([[InlineKeyboardButton("ᴄʟᴏsᴇ", callback_data="ban:close:root:none", style=ButtonStyle.DANGER)]])
 
 
 async def respond_with_error(message: Message, error_msg: str) -> None:
@@ -709,7 +709,7 @@ def ban_page_keyboard(
         nav.append(InlineKeyboardButton("Nᴇxᴛ ››", callback_data=f"ban:list:{sid}:{nonce}:next:{page}"))
 
     buttons.append(nav)
-    buttons.append([InlineKeyboardButton("Cʟᴏsᴇ", callback_data=f"ban:close:{sid}:{nonce}")])
+    buttons.append([InlineKeyboardButton("ᴄʟᴏsᴇ", callback_data=f"ban:close:{sid}:{nonce}", style=ButtonStyle.DANGER)])
     return InlineKeyboardMarkup(buttons)
 
 
