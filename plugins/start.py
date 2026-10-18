@@ -16,7 +16,7 @@ from bot import Bot
 from datetime import datetime, timedelta
 from config import *
 from database.database import *
-from plugins.newpost import revoke_invite_after_5_minutes
+from plugins.links import revoke_invite_after_5_minutes
 from plugins.fsub import fsub_svc
 from helper_func import *
 
@@ -140,7 +140,7 @@ async def get_channel_data_optimized(channel_id: Optional[int], encoded_str: str
     """Retrieve full channel data in a single DB query or from memory cache."""
     if channel_id and channel_id in channel_cache:
         data = channel_cache[channel_id]
-        if data.get("title") and ("current_invite_link" in data or "original_link" in data):
+        if data.get("title") and "current_invite_link" in data:
             return data
 
     from database.database import channels_collection
@@ -157,7 +157,6 @@ async def get_channel_data_optimized(channel_id: Optional[int], encoded_str: str
     
     channel_cache[cid].update({
         "channel_id": cid,
-        "original_link": doc.get("original_link"),
         "current_invite_link": doc.get("current_invite_link"),
         "is_request_link": doc.get("is_request_link", is_request),
         "invite_link_created_at": doc.get("invite_link_created_at"),
@@ -281,44 +280,10 @@ async def process_start_payload(client: Client, chat_id: int, user: Any, payload
     user_name = user.first_name if user and user.first_name else "User"
     user_name = escape_html(user_name)
 
-    # Check if this is a /genlink link (original_link exists)
-    original_link = channel_data.get("original_link") if channel_data else None
-    if not original_link:
-        from database.database import get_original_link
-        original_link = await get_original_link(channel_id)
-        if original_link:
-            if channel_id not in channel_cache:
-                channel_cache[channel_id] = {}
-            channel_cache[channel_id]["original_link"] = original_link
-
     chat_title = await get_chat_title_fast(client, channel_id, channel_data.get("title") if channel_data else None)
     chat_title = escape_html(chat_title)
 
     try:
-        if original_link:
-            caption = (
-                f"<blockquote>✦ <b>Hᴇʟʟᴏ</b>, {user_name} ››</blockquote>\n\n"
-                f"◍ <b>Hᴇʀᴇ ɪs ʏᴏᴜʀ ʟɪɴᴋ ғᴏʀ</b>\n"
-                f"「 {chat_title} 」\n\n"
-                f"<blockquote><b>⧗ ʟɪɴᴋ ᴇxᴘɪʀᴇs ɪɴ 9 ᴍɪɴ..</b> ↻ ᴄʟɪᴄᴋ ʀᴇʟᴏᴀᴅ ɪғ ɪᴛ ᴇxᴘɪʀᴇs.</blockquote>"
-            )
-            button = InlineKeyboardMarkup(
-                [[InlineKeyboardButton("• Proceed to Link •", url=original_link)]]
-            )
-            file_id = cached_file_ids.get(LINK_PIC, LINK_PIC)
-            sent_msg = await client.send_photo(
-                chat_id=chat_id,
-                photo=file_id,
-                caption=caption,
-                reply_markup=button,
-                parse_mode=ParseMode.HTML,
-            )
-            if sent_msg and sent_msg.photo:
-                cached_file_ids[LINK_PIC] = sent_msg.photo.file_id
-            if sent_msg:
-                user_last_refresh[(user_id, sent_msg.id)] = datetime.now()
-            return sent_msg
-
         # Get or create invite link (instant if cached)
         invite_link, is_request_link = await get_or_create_invite_link(client, channel_id, is_request)
 
@@ -331,8 +296,8 @@ async def process_start_payload(client: Client, chat_id: int, user: Any, payload
         )
 
         caption = (
-            f"<blockquote>✦ <b>Hᴇʟʟᴏ</b>, {user_name} ››</blockquote>\n\n"
-            f"◍ <b>Hᴇʀᴇ ɪs ʏᴏᴜʀ ʟɪɴᴋ ғᴏʀ</b>\n"
+            f"<blockquote>✦ <b>ʜᴇʟʟᴏ</b>, {user_name} ››</blockquote>\n\n"
+            f"◍ <b>ʜᴇʀᴇ ɪs ʏᴏᴜʀ ʟɪɴᴋ ғᴏʀ</b>\n"
             f"「 {chat_title} 」\n\n"
             f"<blockquote><b>⧗ ʟɪɴᴋ ᴇxᴘɪʀᴇs ɪɴ 9 ᴍɪɴ..</b> ↻ ᴄʟɪᴄᴋ ʀᴇʟᴏᴀᴅ ɪғ ɪᴛ ᴇxᴘɪʀᴇs.</blockquote>"
         )
@@ -425,7 +390,7 @@ async def cb_handler(client: Bot, query: CallbackQuery):
                             CHANNELS_TXT
             ),
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'), InlineKeyboardButton('home•', callback_data='setting')]
+                [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'), InlineKeyboardButton('• ʜᴏᴍᴇ', callback_data='setting')]
             ]),
         )
     elif data in ["start", "home"]:
