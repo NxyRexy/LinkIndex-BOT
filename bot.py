@@ -25,7 +25,8 @@ from typing import Any, Callable, Coroutine, Dict, List, Optional, Set, Tuple, U
 
 from aiohttp import web
 from pyrogram import Client
-from pyrogram.enums import ParseMode
+from pyrogram.enums import ParseMode, ButtonStyle
+from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 import pyrogram.utils
 
 from config import (
@@ -680,6 +681,9 @@ class Bot(Client):
                                     f"<blockquote>◍ <b>Sᴛᴀᴛᴜs :</b> <code>Oɴʟɪɴᴇ</code>\n"
                                     f"◍ <b>Rᴇsᴛᴀʀᴛ Tɪᴍᴇ :</b> <code>{diff}</code></blockquote>"
                                 ),
+                                reply_markup=InlineKeyboardMarkup([
+                                    [InlineKeyboardButton("Cʟᴏsᴇ", callback_data="close_str", style=ButtonStyle.DANGER)]
+                                ]),
                                 parse_mode=ParseMode.HTML,
                             )
                     finally:
