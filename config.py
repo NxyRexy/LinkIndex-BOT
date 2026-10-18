@@ -47,7 +47,7 @@ ABOUT_TXT: str = (
 
 # Logging
 LOG_FILE_NAME = "links-sharingbot.txt"
-DATABASE_CHANNEL = int(os.environ.get("DATABASE_CHANNEL", "-1004302336045")) # Channel where user links are stored
+DATABASE_CHANNEL = int(os.environ.get("DATABASE_CHANNEL", "-1003991577553")) # Channel where user links are stored
 
 #--- ---- ---- --- --- --- - -- -  - - - - - - - - - - - --  - -
 
