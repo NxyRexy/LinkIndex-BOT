@@ -612,9 +612,9 @@ def format_autodel_text(enabled: bool, timer_sec: int, link_exp_sec: int = 600) 
     link_exp_str = convert_time(link_exp_sec)
     return (
         f"<b><blockquote>✦ 𝗔𝗨𝗧𝗢 𝗗𝗘𝗟𝗘𝗧𝗘 𝗦𝗘𝗧𝗧𝗜𝗡𝗚𝗦</blockquote></b>\n"
-        f"<blockquote>›› ᴀᴜᴛᴏ ᴅᴇʟᴇᴛᴇ ᴍᴏᴅᴇ : {mode_text}</blockquote>\n"
+        f"<blockquote>›› ᴀᴜᴛᴏ ᴅᴇʟᴇᴛᴇ ᴍᴏᴅᴇ : {mode_text}\n"
         f"<blockquote>›› ᴅᴇʟᴇᴛᴇ ᴛɪᴍᴇʀ : <b>{timer_str}</b></blockquote>\n"
-        f"<blockquote>›› ʟɪɴᴋ ᴇxᴘɪʀʏ : <b>{link_exp_str}</b></blockquote>\n"
+        f"›› ʟɪɴᴋ ᴇxᴘɪʀʏ : <b>{link_exp_str}</b></blockquote>\n"
         f"────────────────────\n"
         f"<b><blockquote>≡ ᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴs ᴛᴏ ᴄʜᴀɴɢᴇ sᴇᴛᴛɪɴɢs</blockquote></b>"
     )
