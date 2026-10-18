@@ -1,25 +1,4 @@
-"""
-DATABASE LAYER MODERNIZATION
-============================
-High-concurrency, resilient, and observable MongoDB layer for LinkShare.
 
-Section Order:
-A. Module docstring, goals, and public API architecture.
-B. Imports, type aliases, constants, and config validation.
-C. Mongo client lifecycle and centralized collection registry.
-D. Shared helpers: UTC clock, ID validation, structured logging.
-E. Index definitions and idempotent ensure_indexes().
-F. Schema-version metadata and audit helpers.
-G. User profile and moderation repository.
-H. Admin repository.
-I. Channel and invite-link repository.
-J. Force-subscription repository (Rexy).
-K. Managed-post and auto-reply repository.
-L. Post settings and connected-group repository (CGC).
-M. Broadcast checkpoint & ledger repository.
-N. Durable auto-delete queue and resilient worker lifecycle.
-O. Diagnostics, shutdown, and backward-compatibility facades (DARKXSIDE78).
-"""
 
 from __future__ import annotations
 
@@ -112,6 +91,7 @@ COL_BROADCAST_CHECKPOINTS = "broadcast_checkpoints"
 COL_BROADCAST_LEDGER = "broadcast_ledger"
 COL_AUTO_DELETE = "auto_delete"
 COL_SCHEMA_METADATA = "schema_metadata"
+COL_CATEGORIES = "categories"
 
 # Primary Client & Database Handles
 dbclient = motor.motor_asyncio.AsyncIOMotorClient(
@@ -139,6 +119,7 @@ broadcast_checkpoints = database[COL_BROADCAST_CHECKPOINTS]
 broadcast_ledger = database[COL_BROADCAST_LEDGER]
 auto_delete = database[COL_AUTO_DELETE]
 schema_metadata = database[COL_SCHEMA_METADATA]
+categories_collection = database[COL_CATEGORIES]
 
 # ==============================================================================
 # D. SHARED HELPERS: UTC CLOCK, ID VALIDATION, STRUCTURED LOGGING
@@ -208,6 +189,8 @@ async def init_mongo_indexes() -> None:
         (auto_delete, [("status", 1), ("delete_at", 1)], {"background": True}),
         (auto_delete, [("delete_at", 1)], {"background": True}),
         (auto_delete, [("status", 1), ("claimed_at", 1)], {"background": True}),
+        # 7. Categories
+        (categories_collection, [("name", 1)], {"background": True}),
     ]
 
     success_count = 0
@@ -958,31 +941,230 @@ async def set_post_index(post_id: str, is_indexed: bool, index_title: Optional[s
     return res.modified_count > 0 or res.matched_count > 0
 
 
-async def get_all_indexed_posts() -> List[dict]:
-    """Retrieves all indexed posts with cached single-flight protection."""
+async def get_all_indexed_posts(category_id: Optional[str] = None) -> List[dict]:
+    """Retrieves all indexed posts with cached single-flight protection, optionally filtered by category."""
     global _indexed_posts_cache
     now = time.time()
+    posts = None
     if _indexed_posts_cache and (now - _indexed_posts_cache[1]) < _CACHE_TTL:
-        return _indexed_posts_cache[0]
+        posts = _indexed_posts_cache[0]
 
-    async with _indexed_posts_lock:
-        if _indexed_posts_cache and (now - _indexed_posts_cache[1]) < _CACHE_TTL:
-            return _indexed_posts_cache[0]
+    if posts is None:
+        async with _indexed_posts_lock:
+            if _indexed_posts_cache and (now - _indexed_posts_cache[1]) < _CACHE_TTL:
+                posts = _indexed_posts_cache[0]
+            else:
+                try:
+                    cursor = managed_posts_collection.find({
+                        "$or": [
+                            {"indexed": True},
+                            {"category": {"$exists": True, "$ne": None}},
+                            {"category_id": {"$exists": True, "$ne": None}},
+                        ]
+                    }).sort("created_at", -1)
+                    raw_posts = await cursor.to_list(length=None)
+                    posts = []
+                    for p in raw_posts:
+                        if not p.get("index_title"):
+                            p["index_title"] = p.get("name")
+                            p["index_title_lower"] = (p.get("name") or "").lower()
+                        p["indexed"] = True
+                        posts.append(p)
+                    _indexed_posts_cache = (posts, now)
+                except Exception as e:
+                    logger.error(f"[db.post] Error fetching indexed posts: {e}")
+                    return []
 
+    if category_id:
+        target_cid = category_id.strip().lower()
+        return [
+            p for p in posts
+            if (p.get("category_id") or "").lower() == target_cid or (p.get("category") or "").lower() == target_cid
+        ]
+    return posts
+
+
+async def total_indexed_posts_count(category_id: Optional[str] = None) -> int:
+    """Counts indexed posts instantly, optionally filtered by category."""
+    posts = await get_all_indexed_posts(category_id)
+    return len(posts)
+
+
+# ==============================================================================
+# CATEGORY REPOSITORY
+# ==============================================================================
+
+_categories_cache: Optional[Tuple[List[dict], float]] = None
+_categories_lock = asyncio.Lock()
+
+
+def invalidate_categories_cache() -> None:
+    global _categories_cache
+    _categories_cache = None
+
+
+async def create_category(name: str) -> bool:
+    """Creates a new category. Returns False if already exists or invalid."""
+    clean_name = name.strip()
+    if not clean_name:
+        return False
+    cid = clean_name.lower()
+    doc = {
+        "_id": cid,
+        "name": clean_name,
+        "created_at": utcnow(),
+    }
+    try:
+        await categories_collection.insert_one(doc)
+        invalidate_categories_cache()
+        return True
+    except DuplicateKeyError:
+        return False
+    except Exception as e:
+        logger.error(f"[db.category] Error creating category {clean_name}: {e}")
+        return False
+
+
+async def get_all_categories() -> List[dict]:
+    """Retrieves all categories sorted alphabetically."""
+    global _categories_cache
+    now = time.time()
+    if _categories_cache and (now - _categories_cache[1]) < _CACHE_TTL:
+        return _categories_cache[0]
+
+    async with _categories_lock:
+        if _categories_cache and (now - _categories_cache[1]) < _CACHE_TTL:
+            return _categories_cache[0]
         try:
-            cursor = managed_posts_collection.find({"indexed": True}).sort("created_at", -1)
-            posts = await cursor.to_list(length=None)
-            _indexed_posts_cache = (posts, now)
-            return posts
+            cursor = categories_collection.find({}).sort("name", 1)
+            cats = await cursor.to_list(length=None)
+            _categories_cache = (cats, now)
+            return cats
         except Exception as e:
-            logger.error(f"[db.post] Error fetching indexed posts: {e}")
+            logger.error(f"[db.category] Error fetching categories: {e}")
             return []
 
 
-async def total_indexed_posts_count() -> int:
-    """Counts indexed posts instantly."""
-    posts = await get_all_indexed_posts()
-    return len(posts)
+async def get_category(name_or_id: str) -> Optional[dict]:
+    """Finds category by name or ID (case-insensitive)."""
+    if not name_or_id:
+        return None
+    cid = name_or_id.strip().lower()
+    try:
+        return await categories_collection.find_one({"_id": cid})
+    except Exception as e:
+        logger.error(f"[db.category] Error finding category {name_or_id}: {e}")
+        return None
+
+
+async def rename_category(old_name: str, new_name: str) -> Tuple[bool, int]:
+    """
+    Renames a category and updates all posts referencing it.
+    Returns (success, updated_posts_count).
+    """
+    old_id = old_name.strip().lower()
+    new_clean = new_name.strip()
+    new_id = new_clean.lower()
+    if not new_clean or old_id == new_id:
+        return False, 0
+
+    existing_old = await categories_collection.find_one({"_id": old_id})
+    if not existing_old:
+        return False, 0
+
+    if await categories_collection.find_one({"_id": new_id}):
+        return False, 0
+
+    try:
+        new_doc = {
+            "_id": new_id,
+            "name": new_clean,
+            "created_at": existing_old.get("created_at", utcnow()),
+            "updated_at": utcnow(),
+        }
+        await categories_collection.insert_one(new_doc)
+        await categories_collection.delete_one({"_id": old_id})
+
+        res = await managed_posts_collection.update_many(
+            {"$or": [{"category_id": old_id}, {"category": existing_old.get("name", old_name)}]},
+            {"$set": {"category": new_clean, "category_id": new_id, "updated_at": utcnow()}}
+        )
+        invalidate_categories_cache()
+        invalidate_indexed_posts_cache()
+        return True, res.modified_count
+    except Exception as e:
+        logger.error(f"[db.category] Error renaming category: {e}")
+        return False, 0
+
+
+async def delete_category(name: str) -> Tuple[bool, int]:
+    """
+    Deletes a category and unlinks all posts from it (and disconnects them from index).
+    Returns (success, unlinked_posts_count).
+    """
+    cid = name.strip().lower()
+    existing = await categories_collection.find_one({"_id": cid})
+    if not existing:
+        return False, 0
+
+    try:
+        await categories_collection.delete_one({"_id": cid})
+        res = await managed_posts_collection.update_many(
+            {"$or": [{"category_id": cid}, {"category": existing.get("name", name)}]},
+            {"$set": {
+                "category": None,
+                "category_id": None,
+                "indexed": False,
+                "index_title": None,
+                "index_title_lower": None,
+                "updated_at": utcnow(),
+            }}
+        )
+        invalidate_categories_cache()
+        invalidate_indexed_posts_cache()
+        return True, res.modified_count
+    except Exception as e:
+        logger.error(f"[db.category] Error deleting category: {e}")
+        return False, 0
+
+
+async def set_post_category(post_id: str, category_name: Optional[str]) -> bool:
+    """Sets or clears category on a managed post. Assigning a category automatically indexes the post with default name."""
+    if category_name:
+        clean_name = category_name.strip()
+        cid = clean_name.lower()
+        cat = await get_category(cid)
+        actual_name = cat["name"] if cat else clean_name
+        
+        existing = await managed_posts_collection.find_one({"_id": post_id})
+        default_title = (existing.get("index_title") if existing else None) or (existing.get("name") if existing else clean_name)
+        
+        updates = {
+            "category": actual_name,
+            "category_id": cid,
+            "indexed": True,
+            "index_title": default_title,
+            "index_title_lower": default_title.lower(),
+            "updated_at": utcnow(),
+        }
+    else:
+        updates = {
+            "category": None,
+            "category_id": None,
+            "indexed": False,
+            "index_title": None,
+            "index_title_lower": None,
+            "updated_at": utcnow(),
+        }
+    res = await managed_posts_collection.update_one({"_id": post_id}, {"$set": updates})
+    invalidate_indexed_posts_cache()
+    return res.modified_count > 0 or res.matched_count > 0
+
+
+async def total_categories_count() -> int:
+    """Counts total categories."""
+    cats = await get_all_categories()
+    return len(cats)
 
 
 # ==============================================================================
@@ -1381,10 +1563,10 @@ async def release_deletions(
 
 
 # ==============================================================================
-# O. BACKWARD-COMPATIBILITY FACADE (DARKXSIDE78) & SYSTEM DIAGNOSTICS
+# O. BACKWARD-COMPATIBILITY FACADE (SHADOWEDTOMB) & SYSTEM DIAGNOSTICS
 # ==============================================================================
 
-class DARKXSIDE78:
+class SHADOWEDTOMB:
     """
     Canonical Backward-Compatibility Facade.
     Preserves exact historical API surface for plugins and external callers.
@@ -1474,7 +1656,7 @@ class DARKXSIDE78:
     def start_worker(client: Any) -> None:
         """Starts the durable auto-delete queue processor idempotently."""
         global _auto_delete_worker_task
-        DARKXSIDE78.client = client
+        SHADOWEDTOMB.client = client
 
         if _auto_delete_worker_task is not None and not _auto_delete_worker_task.done():
             return
@@ -1517,7 +1699,7 @@ class DARKXSIDE78:
                             continue
 
                         # Check Pyrogram client availability
-                        cl = client or getattr(DARKXSIDE78, "client", None)
+                        cl = client or getattr(SHADOWEDTOMB, "client", None)
                         if not cl:
                             # Client not connected/ready yet: release lease back to pending for retry
                             await auto_delete.update_one(
