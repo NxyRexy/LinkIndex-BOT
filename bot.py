@@ -578,17 +578,17 @@ class Bot(Client):
             helper_started = True
 
             # 3. Single authoritative database startup (ping + indexes)
-            from database.database import DARKXSIDE78, database as mongo_db, startup_database
+            from database.database import SHADOWEDTOMB, database as mongo_db, startup_database
             t_db = time.monotonic()
             db_ready = await startup_database()
             if not db_ready:
                 raise RuntimeError("Database bootstrap failed: MongoDB unreachable or index error.")
             db_ping_ms = (time.monotonic() - t_db) * 1000.0
-            total_users = await DARKXSIDE78.total_users_count()
+            total_users = await SHADOWEDTOMB.total_users_count()
             self.state = LifecycleState.DB_READY
 
             # 4. Durable auto-delete queue worker
-            DARKXSIDE78.start_worker(self)
+            SHADOWEDTOMB.start_worker(self)
 
             # 5. Plugin lifecycle bootstrap
             # Ban plugin
