@@ -106,13 +106,22 @@ def close_btn() -> InlineKeyboardMarkup:
         [InlineKeyboardButton("Cʟᴏsᴇ", callback_data="close_str", style=ButtonStyle.DANGER)]
     ])
 
-async def revoke_invite_after_5_minutes(client: Bot, channel_id: int, link: str, is_request: bool = False):
-    """Revoke invite link after 5 minutes asynchronously."""
-    await asyncio.sleep(300)
+async def revoke_invite_after_delay(client: Bot, channel_id: int, link: str, is_request: bool = False, delay: Optional[int] = None):
+    """Revoke invite link asynchronously after dynamic configured delay."""
+    if delay is None or delay <= 0:
+        try:
+            from plugins.autodel import autodel_svc
+            delay = await autodel_svc.get_link_expiry()
+        except Exception:
+            delay = 600
+    await asyncio.sleep(delay)
     try:
         await client.revoke_chat_invite_link(channel_id, link)
     except Exception as e:
-        print(f"Failed to revoke invite for channel {channel_id}: {e}")
+        logger.debug(f"Failed to revoke invite for channel {channel_id}: {e}")
+
+# Backward-compatible alias
+revoke_invite_after_5_minutes = revoke_invite_after_delay
 
 async def get_chat_info_cached(client: Client, channel_id: int) -> Optional[Any]:
     """Retrieve chat info utilizing memory caching with 5-minute TTL."""
