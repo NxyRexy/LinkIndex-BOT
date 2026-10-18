@@ -44,7 +44,7 @@ from pyrogram.types import (
 )
 
 from config import OWNER_ID, DATABASE_CHANNEL
-from database.database import DARKXSIDE78
+from database.database import SHADOWEDTOMB
 
 logger = logging.getLogger(__name__)
 
@@ -617,7 +617,7 @@ class AdminService:
             generation = self._config_generation
 
         try:
-            admins = await DARKXSIDE78.get_admin_ids()
+            admins = await SHADOWEDTOMB.get_admin_ids()
             # Ensure OWNER_ID is always present
             if OWNER_ID not in admins:
                 admins.append(OWNER_ID)
@@ -657,7 +657,7 @@ class AdminService:
 
                 self._active_wipe_admins.discard(uid)
 
-                success = await DARKXSIDE78.add_admin(uid, actor_id, username, first_name)
+                success = await SHADOWEDTOMB.add_admin(uid, actor_id, username, first_name)
                 if not success:
                     logger.error(f"[admin.svc] Failed to persist admin {uid} in database")
                     self._unreconciled_admins.add(uid)
@@ -680,7 +680,7 @@ class AdminService:
                 if not await self.is_admin(uid):
                     return False
 
-                success = await DARKXSIDE78.remove_admin(uid)
+                success = await SHADOWEDTOMB.remove_admin(uid)
                 if not success:
                     logger.error(f"[admin.svc] Failed to remove admin {uid} from database")
                     self._unreconciled_admins.add(uid)
@@ -708,19 +708,19 @@ class AdminService:
                 return [], []
 
             # 1. Preferred path: True atomic deletion at MongoDB level in a single query
-            is_mocked_single = "Mock" in type(getattr(DARKXSIDE78, "remove_admin", None)).__name__
-            is_mocked_batch = "Mock" in type(getattr(DARKXSIDE78, "remove_admins_batch", None)).__name__
-            is_mocked_all = "Mock" in type(getattr(DARKXSIDE78, "remove_all_admins", None)).__name__
+            is_mocked_single = "Mock" in type(getattr(SHADOWEDTOMB, "remove_admin", None)).__name__
+            is_mocked_batch = "Mock" in type(getattr(SHADOWEDTOMB, "remove_admins_batch", None)).__name__
+            is_mocked_all = "Mock" in type(getattr(SHADOWEDTOMB, "remove_all_admins", None)).__name__
 
-            use_all = target_admins is None and hasattr(DARKXSIDE78, "remove_all_admins") and (is_mocked_all or not is_mocked_single)
-            use_batch = hasattr(DARKXSIDE78, "remove_admins_batch") and (is_mocked_batch or not is_mocked_single)
+            use_all = target_admins is None and hasattr(SHADOWEDTOMB, "remove_all_admins") and (is_mocked_all or not is_mocked_single)
+            use_batch = hasattr(SHADOWEDTOMB, "remove_admins_batch") and (is_mocked_batch or not is_mocked_single)
 
             if use_all or use_batch:
                 try:
                     if use_all:
-                        deleted_count = await DARKXSIDE78.remove_all_admins()
+                        deleted_count = await SHADOWEDTOMB.remove_all_admins()
                     else:
-                        deleted_count = await DARKXSIDE78.remove_admins_batch(to_remove)
+                        deleted_count = await SHADOWEDTOMB.remove_admins_batch(to_remove)
 
                     self._unreconciled_admins.difference_update(to_remove)
                     self.invalidate()
@@ -748,7 +748,7 @@ class AdminService:
                         self._active_wipe_admins.discard(uid)
 
                     try:
-                        ok = await DARKXSIDE78.remove_admin(uid)
+                        ok = await SHADOWEDTOMB.remove_admin(uid)
                         if ok:
                             self._unreconciled_admins.discard(uid)
                             await user_cache.invalidate(uid)
@@ -778,7 +778,7 @@ class AdminService:
             async with self._lock:
                 generation = self._config_generation
 
-            admins = await DARKXSIDE78.get_admin_ids()
+            admins = await SHADOWEDTOMB.get_admin_ids()
             if OWNER_ID not in admins:
                 admins.append(OWNER_ID)
             admins = list(dict.fromkeys(admins))
