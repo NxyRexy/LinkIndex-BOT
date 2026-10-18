@@ -36,7 +36,7 @@ from plugins.managepost import (
 
 logger = logging.getLogger(__name__)
 
-INDEX_PIC = MANAGE_POST_PIC
+INDEX_PIC = "https://iili.io/nwKpjn4.jpg"
 
 
 def build_index_alphabet_keyboard() -> InlineKeyboardMarkup:
@@ -223,7 +223,7 @@ async def cb_idx_send(client: Bot, callback_query: CallbackQuery):
 
         if sent_msg:
             if autodel_enabled and autodel_timer > 0:
-                from database.database import DARKXSIDE78
+                from database.database import SHADOWEDTOMB
                 notice_msg = None
                 try:
                     notice_text = (
@@ -243,7 +243,7 @@ async def cb_idx_send(client: Bot, callback_query: CallbackQuery):
                 if notice_msg:
                     msg_ids.append(notice_msg.id)
 
-                await DARKXSIDE78.schedule_auto_delete(
+                await SHADOWEDTOMB.schedule_auto_delete(
                     chat_id=chat_id,
                     message_ids=msg_ids,
                     delay=autodel_timer,
