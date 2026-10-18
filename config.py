@@ -28,7 +28,7 @@ ABOUT_PIC = os.environ.get("ABOUT_PIC", "https://iili.io/njmJ82R.jpg")
 FORCE_PIC = os.environ.get("FORCE_PIC", START_PIC)
 # Messages
 START_MSG: str = (
-    "<blockquote>›› <b>ʜᴇʏ {mention}</b></blockquote>\n"
+    "<blockquote>›› <b>Hᴇʏ {mention}</b></blockquote>\n"
     "<blockquote>›› <b>ᴘᴜʀᴘᴏꜱᴇ ᴏꜰ ᴛʜᴇ ʙᴏᴛ</b> : ᴛʜɪꜱ ʙᴏᴛ ɪꜱ ᴜꜱᴇᴅ ᴛᴏ ꜱᴛᴏʀᴇ ᴀɴᴅ ꜱʜᴀʀᴇ ᴘᴏꜱᴛꜱ ᴜꜱɪɴɢ ꜱᴘᴇᴄɪᴀʟ ʟɪɴᴋꜱ.</blockquote>"
 )
 
