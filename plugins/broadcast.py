@@ -38,7 +38,7 @@ from pyrogram.types import (
 )
 
 from config import Config
-from helper.database import DARKXSIDE78
+from helper.database import SHADOWEDTOMB
 
 log = logging.getLogger("Broadcast")
 
@@ -88,10 +88,10 @@ CB_HOLD_SECS        = 60.0
 UPDATE_INTERVAL_ULTRA = 1.0
 UPDATE_INTERVAL_DASH  = 4.0
 
-IMG_HEADER    = "https://kappa.lol/LbTgVW"
-IMG_COMPLETED = "https://kappa.lol/OGgier"
-IMG_CANCELLED = "https://kappa.lol/FPixVq"
-IMG_DRYRUN    = "https://kappa.lol/7Qb58h"
+IMG_HEADER    = "https://iili.io/nwff9x1.jpg"
+IMG_COMPLETED = "https://iili.io/nwffwmB.jpg"
+IMG_CANCELLED = "https://iili.io/nwff47R.jpg"
+IMG_DRYRUN    = "https://iili.io/nwfq2h7.jpg"
 
 _BASE_FILTER  = {"ban_status.is_banned": {"$ne": True}}
 _SPARK_CHARS  = ["▁", "▃", "▅", "▇", "█"]
@@ -99,9 +99,9 @@ _SPARK_CHARS  = ["▁", "▃", "▅", "▇", "█"]
 _global_kill_until: float = 0.0
 
 # DB collections
-users = DARKXSIDE78.col
-_checkpoints = DARKXSIDE78.broadcast_checkpoints
-_ledger = DARKXSIDE78.broadcast_ledger
+users = SHADOWEDTOMB.col
+_checkpoints = SHADOWEDTOMB.broadcast_checkpoints
+_ledger = SHADOWEDTOMB.broadcast_ledger
 
 
 def _sudo_filter():
@@ -110,7 +110,7 @@ def _sudo_filter():
             return False
         if m.from_user.id == Config.OWNER_ID:
             return True
-        return await DARKXSIDE78.is_admin(m.from_user.id)
+        return await SHADOWEDTOMB.is_admin(m.from_user.id)
     return filters.create(filter_func)
 
 
@@ -857,7 +857,7 @@ def _wall_clock_eta(remaining: int, rps: float) -> str:
 async def _mark_user(uid: int, *, blocked: bool = False, deactivated: bool = False) -> None:
     if deactivated or blocked:
         try:
-            await DARKXSIDE78.delete_user(uid)
+            await SHADOWEDTOMB.delete_user(uid)
         except Exception as e:
             log.warning(f"[DB] _mark_user({uid}): {e}")
 
@@ -1167,7 +1167,7 @@ async def worker(
 
                 if autodel and autodel > 0:
                     try:
-                        await DARKXSIDE78.schedule_auto_delete(
+                        await SHADOWEDTOMB.schedule_auto_delete(
                             chat_id=user_id,
                             message_ids=[sent.id],
                             delay=autodel,
@@ -2103,7 +2103,7 @@ broadcast_svc = BroadcastService()
 @Client.on_message(filters.command("broadcast") & _sudo_filter())
 async def broadcast_command(bot_app: Client, m: Message) -> None:
     global _global_kill_until
-    DARKXSIDE78.client = bot_app
+    SHADOWEDTOMB.client = bot_app
 
     # 1. Global kill check
     if time.time() < _global_kill_until:
@@ -2380,7 +2380,7 @@ async def pause_bcast_cb(_, cb: CallbackQuery) -> None:
     is_auth = (
         user_id == Config.OWNER_ID
         or user_id == job.owner_id
-        or await DARKXSIDE78.is_admin(user_id)
+        or await SHADOWEDTOMB.is_admin(user_id)
     )
     if not is_auth:
         await cb.answer("⛔ Yᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴀᴜᴛʜᴏʀɪᴢᴇᴅ.", show_alert=True)
@@ -2405,7 +2405,7 @@ async def resume_bcast_cb(_, cb: CallbackQuery) -> None:
     is_auth = (
         user_id == Config.OWNER_ID
         or user_id == job.owner_id
-        or await DARKXSIDE78.is_admin(user_id)
+        or await SHADOWEDTOMB.is_admin(user_id)
     )
     if not is_auth:
         await cb.answer("⛔ Yᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴀᴜᴛʜᴏʀɪᴢᴇᴅ.", show_alert=True)
@@ -2430,7 +2430,7 @@ async def cancel_bcast(_, cb: CallbackQuery) -> None:
     is_authorized = (
         user_id == Config.OWNER_ID
         or user_id == job.owner_id
-        or await DARKXSIDE78.is_admin(user_id)
+        or await SHADOWEDTOMB.is_admin(user_id)
     )
     if not is_authorized:
         await cb.answer("⛔ Yᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴀᴜᴛʜᴏʀɪᴢᴇᴅ ᴛᴏ ᴄᴀɴᴄᴇʟ ᴛʜɪs ʙʀᴏᴀᴅᴄᴀsᴛ.", show_alert=True)
@@ -2458,7 +2458,7 @@ async def close_bcast(_, cb: CallbackQuery) -> None:
     is_authorized = (
         user_id == Config.OWNER_ID
         or user_id == trigger_owner_id
-        or await DARKXSIDE78.is_admin(user_id)
+        or await SHADOWEDTOMB.is_admin(user_id)
     )
     if not is_authorized:
         await cb.answer("⛔ Yᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴀᴜᴛʜᴏʀɪᴢᴇᴅ.", show_alert=True)
@@ -2495,4 +2495,3 @@ __all__ = [
     "DeliveryOutcome",
     "RetryPolicy",
 ]
-
