@@ -52,7 +52,7 @@ from pyrogram.types import (
 from config import OWNER_ID, FORCE_PIC
 from database.database import (
     Rexy,
-    DARKXSIDE78,
+    SHADOWEDTOMB,
 )
 
 logger = logging.getLogger(__name__)
@@ -74,8 +74,8 @@ RFSUB_CMD_TXT: str = (
     "<blockquote>≡ ᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴs ᴛᴏ ᴄʜᴀɴɢᴇ sᴇᴛᴛɪɴɢs</blockquote>"
 )
 
-FSUB_LIST_PHOTO: str = "https://i.ibb.co/B52Zxf6F/photo-2026-09-10-07-45-33-7683809772306432004.jpg"
-REQFSUB_PHOTO: str   = "https://i.ibb.co/C3vF89nc/photo-2026-09-10-07-45-34-7683809780896366656.jpg"
+FSUB_LIST_PHOTO: str = "https://iili.io/nwKyGfV.jpg"
+REQFSUB_PHOTO: str   = "https://iili.io/nwKywba.jpg"
 ITEMS_PER_PAGE: int  = 5
 
 LOADING_ANIMATIONS: list[str] = [
@@ -273,7 +273,7 @@ class AdminAuthEngine:
             return cached[0]
 
         try:
-            is_admin = await DARKXSIDE78.is_admin(user_id)
+            is_admin = await SHADOWEDTOMB.is_admin(user_id)
         except Exception as e:
             logger.error(f"[fsub.auth] Admin lookup failed for {user_id}: {e}")
             return False
@@ -2601,5 +2601,3 @@ __all__ = [
     "FSubMode",
     "ChannelState",
 ]
-
-logger.info("[+] Force Subscription Control Plane V6 Production Core Online")
