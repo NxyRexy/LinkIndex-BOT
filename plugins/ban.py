@@ -44,7 +44,7 @@ from pyrogram.types import (
 )
 
 from config import Config
-from helper.database import DARKXSIDE78
+from helper.database import SHADOWEDTOMB
 from plugins.admin import (
     admin_svc,
     _admin_or_sudo_filter,
@@ -100,7 +100,7 @@ class BannedUserData:
 #  | 2. GLOBAL STATE, CONSTANTS & CONCURRENCY CONTROLS |
 # ═══════════════════════════════════════════════════════════
 
-BAN_LIST_PHOTO: str = "https://i.ibb.co/WWb9ZSK8/photo-2026-09-05-17-45-32-7682108909422641156.jpg"
+BAN_LIST_PHOTO: str = "https://iili.io/nwf2Fu1.jpg"
 ITEMS_PER_PAGE: int = 8
 
 _user_locks: dict[int, asyncio.Lock] = {}
@@ -378,7 +378,7 @@ class BanService:
         gen_start = _config_generation
 
         try:
-            is_banned, reason = await DARKXSIDE78.is_user_banned(user_id)
+            is_banned, reason = await SHADOWEDTOMB.is_user_banned(user_id)
             if _config_generation == gen_start:
                 await ban_cache.set(user_id, is_banned, reason)
             return is_banned, reason
@@ -410,7 +410,7 @@ class BanService:
                 is_already, _ = await self.is_banned(user_id)
 
                 try:
-                    await DARKXSIDE78.ban_user(user_id, reason)
+                    await SHADOWEDTOMB.ban_user(user_id, reason)
                 except Exception as exc:
                     logger.error(f"[ban.svc] ban_user DB failure for {user_id}: {exc}")
                     metrics.api_failures += 1
@@ -437,7 +437,7 @@ class BanService:
                     return False, f"User {user_id} has no active ban records."
 
                 try:
-                    await DARKXSIDE78.unban_user(user_id)
+                    await SHADOWEDTOMB.unban_user(user_id)
                 except Exception as exc:
                     logger.error(f"[ban.svc] unban_user DB failure for {user_id}: {exc}")
                     metrics.api_failures += 1
@@ -456,7 +456,7 @@ class BanService:
 
         async with _configuration_lock:
             try:
-                count = await DARKXSIDE78.unban_all_users()
+                count = await SHADOWEDTOMB.unban_all_users()
             except Exception as exc:
                 logger.error(f"[ban.svc] unban_all DB error: {exc}")
                 metrics.api_failures += 1
@@ -484,7 +484,7 @@ class BanService:
             for attempt in range(2):
                 gen = _config_generation
                 try:
-                    total = await DARKXSIDE78.count_banned_users()
+                    total = await SHADOWEDTOMB.count_banned_users()
                     if _config_generation == gen:
                         self._total_banned_cache = total
                         self._total_banned_ts = time.monotonic()
@@ -515,7 +515,7 @@ class BanService:
             page = min(max(1, page), total_pages)
 
             try:
-                docs = await DARKXSIDE78.get_banlist_page(page - 1, page_size)
+                docs = await SHADOWEDTOMB.get_banlist_page(page - 1, page_size)
                 # If generation didn't drift during fetch (or on final retry), return snapshot
                 if _config_generation == gen or attempt == 1:
                     return docs, total
@@ -950,7 +950,7 @@ async def cmd_ban(bot: Client, m: Message) -> None:
                     # Fallback to MongoDB lookup by bare username
                     uname_clean = clean_token.lstrip("@")
                     try:
-                        db_user = await DARKXSIDE78.get_user_by_username(uname_clean)
+                        db_user = await SHADOWEDTOMB.get_user_by_username(uname_clean)
                         if db_user:
                             uid = int(db_user["_id"])
                             fname = db_user.get("first_name", "")
@@ -1092,7 +1092,7 @@ async def cmd_unban(bot: Client, m: Message) -> None:
                 else:
                     uname_clean = clean_token.lstrip("@")
                     try:
-                        db_user = await DARKXSIDE78.get_user_by_username(uname_clean)
+                        db_user = await SHADOWEDTOMB.get_user_by_username(uname_clean)
                         if db_user:
                             uid = int(db_user["_id"])
                             fname = db_user.get("first_name", "")
