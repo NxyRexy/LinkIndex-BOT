@@ -590,7 +590,7 @@ async def get_all_stored_channels(client: Bot) -> list[dict]:
 
     return result
 
-STORED_LINKS_PIC = "https://iili.io/njyN96v.jpg"
+STORED_LINKS_PIC = "https://iili.io/nwKm44I.jpg"
 
 async def edit_panel_message(message: Message, text: str, reply_markup: InlineKeyboardMarkup):
     """Edits caption if message has photo, else edits text, suppressing MessageNotModified."""
