@@ -48,7 +48,7 @@ from database.database import (
 logger = logging.getLogger(__name__)
 
 NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
-MANAGE_POST_PIC = "https://iili.io/njyN96v.jpg"
+MANAGE_POST_PIC = "https://iili.io/nwKmlku.jpg"
 PAGE_SIZE = 6
 
 SMALL_CAPS_MAP = {
