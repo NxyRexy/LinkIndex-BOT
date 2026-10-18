@@ -1485,5 +1485,3 @@ __all__ = [
     "init",
     "shutdown",
 ]
-
-logger.info("[✓] Ban Management Module V6 Refactored & Production Ready")
