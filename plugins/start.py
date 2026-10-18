@@ -330,7 +330,9 @@ async def start_command(client: Bot, message: Message):
     user_id = message.from_user.id
 
     # Non-blocking user recording
-    create_safe_task(add_user(user_id))
+    fname = getattr(message.from_user, "first_name", "") or ""
+    uname = getattr(message.from_user, "username", "") or ""
+    create_safe_task(add_user(user_id, fname, uname))
 
     text = message.text or ""
     parts = text.split(" ", 1)
