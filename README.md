@@ -1,84 +1,114 @@
-# Shadowed Tomb — LinkShare Platform
+<h2 align="center">
+    ──「 ʟɪɴᴋ sʜᴀʀᴇ ᴘʀᴏ 」──
+</h2>
 
-High-performance, observable Telegram link-sharing, force-subscription, channel management, and durable message orchestration bot.
+<p align="center">
+  <img src="https://iili.io/njmJBXn.jpg">
+</p>
 
----
+----
 
-## 📋 Command Reference
+## 𝗦𝗛𝗔𝗗𝗢𝗪𝗘𝗗 𝗧𝗢𝗠𝗕 — ᴘᴇʀsɪsᴛᴇɴᴛ ʟɪɴᴋ sʜᴀʀɪɴɢ ᴄᴏʀᴇ
 
-### 👤 1. Public / User Commands
-
-| Command | Aliases | Access | Description |
-| :--- | :--- | :--- | :--- |
-| `/start` | — | All Users | Starts the bot and displays the main dashboard with About and Dev info. |
-| `/start <payload>` | — | All Users | Delivers the requested private post or channel invite link with automated link expiry and self-destruct countdowns. |
-| `/index` | — | All Users | Opens an interactive, alphabetized A–Z directory of indexed public channels and posts. |
-| `/stats` | `/system`, `/systerm` | All Users | Displays system status: Uptime, CPU, RAM, Disk, DB ping latency, and registered user count with a live **Refresh** button. |
+> ʜɪɢʜ-ᴛʜʀᴏᴜɢʜᴘᴜᴛ ᴘᴏsᴛ sʜᴀʀɪɴɢ, ғᴏʀᴄᴇ-sᴜʙsᴄʀɪᴘᴛɪᴏɴ & ᴅᴜʀᴀʙʟᴇ ᴅᴇʟɪᴠᴇʀʏ ᴇɴɢɪɴᴇ.  
+> ʙᴜɪʟᴛ ᴡɪᴛʜ ᴘʏᴛʜᴏɴ 3.10+ · ᴘʏʀᴏɢʀᴀᴍ · ᴍᴏᴛᴏʀ (ᴀsʏɴᴄ ᴍᴏɴɢᴏᴅʙ) · ᴀɪᴏʜᴛᴛᴘ · ᴜᴠʟᴏᴏᴘ
 
 ---
 
-### 📢 2. Channel & Post Management
+## 𝗢𝗩𝗘𝗥𝗩𝗜𝗘𝗪
 
-| Command | Aliases | Access | Description |
-| :--- | :--- | :--- | :--- |
-| `/addchnl <id>` | `/addch`, `/addchat` | Admin / Owner | Registers a target channel or chat into the database for link sharing and automated invite generation. |
-| `/remchnl <id>` | `/remch`, `/delchnl`, `/delch`, `/delchat` | Admin / Owner | Unregisters and deletes a channel from the database. |
-| `/storedlinks` | — | Admin / Owner | Opens the paginated interactive directory of all stored channels to manage invite links, view titles, and check stats. |
-| `/managepost` | — | Admin / Owner | Interactive Post Manager to create, edit (photo, text, buttons, alerts), preview, toggle auto-reply, or delete posts. |
-| `/connect` | `/cgc` | Admin / Owner | *(Run in Groups)* Connects a discussion group (CGC — Connected Group Chat) to receive automated post replies. |
+> sʜᴀᴅᴏᴡᴇᴅ ᴛᴏᴍʙ ɪs ᴀɴ ᴀᴅᴠᴀɴᴄᴇᴅ ᴀᴜᴛᴏᴍᴀᴛɪᴏɴ sʏsᴛᴇᴍ ᴅᴇsɪɢɴᴇᴅ ғᴏʀ sᴇᴄᴜʀᴇ ʟɪɴᴋ sʜᴀʀɪɴɢ, ᴄʜᴀɴɴᴇʟ ᴀᴜᴛᴏ-ʀᴇᴘʟʏ ᴏʀᴄʜᴇsᴛʀᴀᴛɪᴏɴ, ᴀɴᴅ ᴀɴᴛɪ-ʙʏᴘᴀss ғᴏʀᴄᴇ-sᴜʙsᴄʀɪᴘᴛɪᴏɴ ɢᴏᴠᴇʀɴᴀɴᴄᴇ. ɪᴛ ғᴇᴀᴛᴜʀᴇs ᴀ ʜɪɢʜ-ᴘᴇʀғᴏʀᴍᴀɴᴄᴇ ᴄᴏɴᴄᴜʀʀᴇɴᴄʏ ᴍᴏᴅᴇʟ sᴜᴘᴘᴏʀᴛɪɴɢ ʜᴜɴᴅʀᴇᴅs ᴏғ sɪᴍᴜʟᴛᴀɴᴇᴏᴜs ᴜsᴇʀs. ᴡɪᴛʜ ᴀᴛᴏᴍɪᴄ sᴛᴀᴛᴇ ᴍᴀɴᴀɢᴇᴍᴇɴᴛ, ᴅᴜʀᴀʙʟᴇ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ ᴡᴏʀᴋᴇʀs, ᴀɴᴅ ғᴀᴜʟᴛ-ᴛᴏʟᴇʀᴀɴᴛ ʙʀᴏᴀᴅᴄᴀsᴛɪɴɢ, ɪᴛ ᴇɴsᴜʀᴇs ᴅᴀᴛᴀ ɪɴᴛᴇɢʀɪᴛʏ ᴇᴠᴇɴ ᴜɴᴅᴇʀ ʜᴇᴀᴠʏ sᴇʀᴠᴇʀ ʟᴏᴀᴅ, ᴅᴇʟɪᴠᴇʀɪɴɢ ᴘᴏsᴛs ᴀɴᴅ ɪɴᴠɪᴛᴇ ʟɪɴᴋs ᴀᴛ ᴘᴇᴀᴋ ʙᴀɴᴅᴡɪᴅᴛʜ ᴡɪᴛʜ ᴘʀᴇᴄɪsᴇ ᴛɪᴍᴇʀ ᴇxᴘɪʀᴀᴛɪᴏɴs.
 
----
+## 𝗔𝗥𝗖𝗛𝗜𝗧𝗘𝗖𝗧𝗨𝗥𝗘
 
-### ⏳ 3. Auto-Delete & Link Expiry Control
+```
+BOT FRONTEND  →  ᴜɪ, ᴄᴏᴍᴍᴀɴᴅs, ᴍᴀɴᴀɢᴇᴘᴏsᴛ, ᴀ-ᴢ ɪɴᴅᴇx, sʏsᴛᴇᴍ sᴛᴀᴛs (ʜᴛᴍʟ5)
+DATA BACKEND  →  ᴀsʏɴᴄ ᴍᴏɴɢᴏᴅʙ ᴄʟᴜsᴛᴇʀ (13 ᴄᴏᴍᴘᴏᴜɴᴅ ɪɴᴅᴇxᴇs + ᴄᴀs ʟᴏᴄᴋs)
+WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss sᴇʀᴠᴇʀ (ᴘᴏʀᴛ 8080)
+```
 
-| Command | Aliases | Access | Description |
-| :--- | :--- | :--- | :--- |
-| `/autodel` | `/autodelete` | Admin / Owner | Opens the Auto-Delete control panel to configure message self-destruct timers and dynamic invite link expiration intervals. |
+```
+ᴜsᴇʀ ʀᴇǫᴜᴇsᴛ
+    └─ ʟᴀʏᴇʀ 1 : ᴀᴄᴄᴇss ᴄᴏɴᴛʀᴏʟ (ʙᴀɴ ᴄᴏɴᴛʀᴏʟ ᴘʟᴀɴᴇ + ʀᴀᴛᴇ ʟɪᴍɪᴛᴇʀ)
+    └─ ʟᴀʏᴇʀ 2 : ғᴏʀᴄᴇ-sᴜʙsᴄʀɪᴘᴛɪᴏɴ (ᴅᴜᴀʟ-ᴍᴏᴅᴇ: ᴅɪʀᴇᴄᴛ ᴊᴏɪɴ / ᴊᴏɪɴ ʀᴇǫᴜᴇsᴛ)
+    └─ ʟᴀʏᴇʀ 3 : ᴘᴏsᴛ ʀᴇsᴏʟᴜᴛɪᴏɴ (ʙᴀsᴇ64 ᴅᴇᴄᴏᴅᴇ + ᴍᴏɴɢᴏ ᴏ(1) ɪɴᴅᴇx ʟᴏᴏᴋᴜᴘ)
+    └─ ʟᴀʏᴇʀ 4 : ɪɴᴠɪᴛᴇ ʟɪɴᴋ ᴇɴɢɪɴᴇ (ᴛᴛʟ ᴄᴀᴄʜᴇ + ᴀᴜᴛᴏᴍᴀᴛᴇᴅ ʀᴇᴠᴏᴄᴀᴛɪᴏɴ)
+    └─ ʟᴀʏᴇʀ 5 : ᴍᴇssᴀɢᴇ ᴅɪsᴘᴀᴛᴄʜ (ᴀɴᴛɪ-ǫᴜᴏᴛᴇ ᴇɴғᴏʀᴄᴇʀ + ʜᴛᴍʟ5 ᴄᴀᴘᴛɪᴏɴ)
+    └─ ʟᴀʏᴇʀ 6 : ᴅᴜʀᴀʙʟᴇ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ (ᴘᴇʀsɪsᴛᴇɴᴛ ǫᴜᴇᴜᴇ + ʟᴇᴀsᴇ ʀᴇᴄᴏᴠᴇʀʏ)
+    └─ ʟᴀʏᴇʀ 7 : ᴛᴇʟᴇᴍᴇᴛʀʏ & ʟᴏɢɢɪɴɢ (ʀᴇᴀʟ-ᴛɪᴍᴇ ᴍᴇᴛʀɪᴄs + ᴀᴜᴅɪᴛ ᴛʀᴀɪʟ)
+```
 
----
+## 𝗘𝗡𝗚𝗜𝗡𝗘 𝗦𝗨𝗕𝗦𝗬𝗦𝗧𝗘𝗠𝗦
 
-### 🔒 4. Force-Subscription (FSub)
+### 𝗟𝗦𝗘 — ʟɪɴᴋ sʜᴀʀɪɴɢ ᴇɴɢɪɴᴇ
+ᴀ ʜɪɢʜ-ᴘᴇʀғᴏʀᴍᴀɴᴄᴇ ᴘᴏsᴛ ᴅᴇʟɪᴠᴇʀʏ ᴄᴏʀᴇ ᴜᴛɪʟɪᴢɪɴɢ ɪɴ-ᴍᴇᴍᴏʀʏ ʟɪɴᴋ ᴄᴀᴄʜɪɴɢ, ᴄᴏɴᴄᴜʀʀᴇɴᴛ ɢᴇɴᴇʀᴀᴛɪᴏɴ ʟᴏᴄᴋs, ᴀɴᴅ ᴀᴜᴛᴏᴍᴀᴛᴇᴅ ɪɴᴠɪᴛᴇ ʟɪɴᴋ ʀᴇᴠᴏᴄᴀᴛɪᴏɴ. ɪᴛ ᴅᴇʟɪᴠᴇʀs ᴘʀɪᴠᴀᴛᴇ ᴄʜᴀɴɴᴇʟ ɪɴᴠɪᴛᴇs ᴡɪᴛʜ ᴘʀᴇᴄɪsᴇ ᴛɪᴍᴇ-ᴛᴏ-ʟɪᴠᴇ (ᴛᴛʟ) ɢᴏᴠᴇʀɴᴀɴᴄᴇ.
 
-| Command | Aliases | Access | Description |
-| :--- | :--- | :--- | :--- |
-| `/addfsub <id>` | — | Owner / Sudo | Adds a channel to the required Force-Subscription gatekeeper. |
-| `/remfsub <id>` | `/delfsub` | Owner / Sudo | Removes a channel from the Force-Subscription list. |
-| `/fsublist` | `/listfsub`, `/channels` | Owner / Sudo | Interactive list of all active ForceSub channels, their modes, and join links. |
-| `/reqfsub` | — | Owner / Sudo | Toggles ForceSub mode between direct join and join-request modes globally. |
+### 𝗙𝗦𝗚 — ғᴏʀᴄᴇ-sᴜʙsᴄʀɪᴘᴛɪᴏɴ ɢᴀᴛᴇᴡᴀʏ
+ᴀɴ ᴀᴜᴛʜᴏʀɪᴛᴀᴛɪᴠᴇ ᴍᴜʟᴛɪ-ᴄʜᴀɴɴᴇʟ ɢᴀᴛᴇᴋᴇᴇᴘᴇʀ sᴜᴘᴘᴏʀᴛɪɴɢ ʙᴏᴛʜ ᴅɪʀᴇᴄᴛ ᴊᴏɪɴ ᴀɴᴅ ᴀᴅᴠᴀɴᴄᴇᴅ ᴊᴏɪɴ-ʀᴇǫᴜᴇsᴛ ᴍᴏᴅᴇs. ɪᴛ ᴄᴀᴄʜᴇs ᴜsᴇʀ ᴘᴇɴᴅɪɴɢ ʀᴇǫᴜᴇsᴛs, ᴠᴀʟɪᴅᴀᴛᴇs ᴍᴇᴍʙᴇʀsʜɪᴘ ɪɴ ᴀ sɪɴɢʟᴇ ᴘᴀss, ᴀɴᴅ ᴘʀᴇᴠᴇɴᴛs ᴜɴᴀᴜᴛʜᴏʀɪᴢᴇᴅ ᴄᴏɴᴛᴇɴᴛ ᴀᴄᴄᴇss.
 
----
+### 𝗣𝗠Ｅ — ᴘᴏsᴛ ᴍᴀɴᴀɢᴇᴍᴇɴᴛ ᴇɴɢɪɴᴇ
+ᴀɴ ɪɴᴛᴇʀᴀᴄᴛɪᴠᴇ, sᴛᴀᴛᴇғᴜʟ ᴅᴀsʜʙᴏᴀʀᴅ ғᴏʀ ᴄʀᴇᴀᴛɪɴɢ ᴀɴᴅ ᴄᴜsᴛᴏᴍɪᴢɪɴɢ ᴍᴀɴᴀɢᴇᴅ ᴘᴏsᴛs. sᴜᴘᴘᴏʀᴛs ʟɪᴠᴇ ᴘʜᴏᴛᴏ ʀᴇᴘʟᴀᴄᴇᴍᴇɴᴛ, ᴅʏɴᴀᴍɪᴄ ɪɴʟɪɴᴇ ʙᴜᴛᴛᴏɴs, ᴘᴏᴘᴜᴘ ᴀʟᴇʀᴛs, ᴀ-ᴢ ᴀʟᴘʜᴀʙᴇᴛ ɪɴᴅᴇxɪɴɢ, ᴀɴᴅ ɢʀᴏᴜᴘ ᴀᴜᴛᴏ-ʀᴇᴘʟʏ (ᴄɢᴄ) ʙɪɴᴅɪɴɢs.
 
-### 🚀 5. Broadcast Platform
+### 𝗗𝗔𝗗 — ᴅᴜʀᴀʙʟᴇ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ
+ᴀ ғᴀᴜʟᴛ-ᴛᴏʟᴇʀᴀɴᴛ, ᴍᴏɴɢᴏᴅʙ-ʙᴀᴄᴋᴇᴅ ᴍᴇssᴀɢᴇ sᴇʟғ-ᴅᴇsᴛʀᴜᴄᴛ ᴡᴏʀᴋᴇʀ. ᴜsᴇs ᴀᴛᴏᴍɪᴄ ʟᴇᴀsᴇ ʀᴇᴄᴏᴠᴇʀʏ ᴛᴏ ɢᴜᴀʀᴀɴᴛᴇᴇ ᴍᴇssᴀɢᴇs ᴀʀᴇ ᴅᴇʟᴇᴛᴇᴅ ᴏɴ sᴄʜᴇᴅᴜʟᴇ ᴇᴠᴇɴ ᴀғᴛᴇʀ ᴜɴᴇxᴘᴇᴄᴛᴇᴅ ʙᴏᴛ ʀᴇsᴛᴀʀᴛs ᴏʀ sᴇʀᴠᴇʀ ʀᴇʙᴏᴏᴛs.
 
-| Command | Aliases | Access | Description |
-| :--- | :--- | :--- | :--- |
-| `/broadcast` | — | Owner / Sudo | *(Reply to a message)* Initiates a high-throughput broadcast campaign to all registered users with rate limiting, pause, resume, and real-time live progress tracker. |
+### 𝗕𝗣𝗘 — ʙʀᴏᴀᴅᴄᴀsᴛ ᴘʟᴀᴛғᴏʀᴍ ᴇɴɢɪɴᴇ
+ᴀ ʜɪɢʜ-ᴛʜʀᴏᴜɢʜᴘᴜᴛ ʙʀᴏᴀᴅᴄᴀsᴛ ᴄᴏᴏʀᴅɪɴᴀᴛᴏʀ ᴡɪᴛʜ ᴛʀᴜᴇ ᴄᴀs ᴄʜᴇᴄᴋᴘᴏɪɴᴛs, ɢʟᴏʙᴀʟ ʀᴀᴛᴇ ʟɪᴍɪᴛɪɴɢ (20 ʀᴘs), ᴀ ᴢᴇʀᴏ-ᴅʀᴏᴘ ʀᴏʟʟɪɴɢ ᴄɪʀᴄᴜɪᴛ ʙʀᴇᴀᴋᴇʀ, ᴅᴜʀᴀʙʟᴇ ᴘᴀᴜsᴇ/ʀᴇsᴜᴍᴇ sᴛᴀᴛᴇ, ᴀɴᴅ ʟɪᴠᴇ ᴜɪ ᴘʀᴏɢʀᴇss ᴛʀᴀᴄᴋɪɴɢ.
 
----
+### 𝗕Ｃ𝗣 — ʙᴀɴ ᴄᴏɴᴛʀᴏʟ ᴘʟᴀɴᴇ
+ᴀ ʜɪɢʜ-ᴇɴᴛʀᴏᴘʏ ᴜsᴇʀ ᴍᴏᴅᴇʀᴀᴛɪᴏɴ sʏsᴛᴇᴍ ᴡɪᴛʜ ᴏ(1) ɪɴᴅᴇxᴇᴅ ʟᴏᴏᴋᴜᴘs, ᴘᴇʀsɪsᴛᴇɴᴛ ʙᴀɴ ʀᴇᴄᴏʀᴅs, ᴘᴀɢɪɴᴀᴛᴇᴅ ʙᴀɴ ʟɪsᴛs, ᴀɴᴅ ǫᴜɪᴄᴋ-ᴜɴʙᴀɴ ᴄᴏɴᴛʀᴏʟs.
 
-### 🛡️ 6. User Moderation & Bans
+### 𝗔𝗗𝗠 — ᴀᴅᴍɪɴ ᴅᴇʟᴇɢᴀᴛɪᴏɴ ᴍᴏᴅᴜʟᴇ
+ᴀ sᴇᴄᴜʀᴇ ʀᴏʟᴇ-ʙᴀsᴇᴅ ᴀᴄᴄᴇss ᴄᴏɴᴛʀᴏʟ ᴘʟᴀɴᴇ ᴇɴᴀʙʟɪɴɢ ᴛʜᴇ ʙᴏᴛ ᴏᴡɴᴇʀ ᴛᴏ ᴅᴇʟᴇɢᴀᴛᴇ, ᴀᴜᴅɪᴛ, ᴀɴᴅ ʀᴇᴠᴏᴋᴇ ᴀᴅᴍɪɴɪsᴛʀᴀᴛɪᴠᴇ ᴘʀɪᴠɪʟᴇɢᴇs ᴡɪᴛʜ ᴀᴜᴛᴏᴍᴀᴛᴇᴅ ᴄʜᴀɴɴᴇʟ ᴅɪᴀɢɴᴏsᴛɪᴄs.
 
-| Command | Aliases | Access | Description |
-| :--- | :--- | :--- | :--- |
-| `/ban <id>` | — | Admin / Owner | Bans a user by ID or reply from accessing bot services. |
-| `/unban <id>` | — | Admin / Owner | Unbans a user by ID or reply. |
-| `/banlist` | `/banned_users`, `/bans` | Admin / Owner | Paginated management dashboard of all currently banned users with quick-unban buttons. |
-
----
-
-### 👑 7. Admin Delegation & Diagnostics
-
-| Command | Aliases | Access | Description |
-| :--- | :--- | :--- | :--- |
-| `/add_admin <id>` | `/addadmin` | Owner / Sudo | Grants bot admin privileges to a user by ID or reply. |
-| `/remove_admin <id>` | `/remadmin`, `/deladmin` | Owner / Sudo | Revokes admin privileges from a user or wipes all delegated admins (`/remove_admin all`). |
-| `/admins_list` | `/adminlist`, `/admins` | Admin / Owner | Interactive list of all registered bot administrators. |
-| `/check_channels` | — | Admin / Owner | Runs permission and accessibility diagnostics across all configured database and ForceSub channels. |
-| `/metrics` | — | Admin / Owner | Displays real-time operational and memory metrics of the bot process. |
+### 𝗦𝗧𝗦 — sʏsᴛᴇᴍ ᴛᴇʟᴇᴍᴇᴛʀʏ sᴜʙsʏsᴛᴇᴍ
+ʀᴇᴀʟ-ᴛɪᴍᴇ ᴏʙsᴇʀᴠᴀʙɪʟɪᴛʏ ᴛʀᴀᴄᴋᴇʀ ᴍᴏɴɪᴛᴏʀɪɴɢ ᴄᴘᴜ, ʀᴀᴍ, ᴅɪsᴋ, ᴛᴇʟᴇɢʀᴀᴍ ᴀᴘɪ ʟᴀᴛᴇɴᴄʏ, ᴀɴᴅ ᴍᴏɴɢᴏᴅʙ ᴘɪɴɢs ᴡɪᴛʜ ᴀɴ ɪɴᴛᴇʀᴀᴄᴛɪᴠᴇ, ᴏɴ-ᴅᴇᴍᴀɴᴅ ʀᴇғʀᴇsʜ ᴅᴀsʜʙᴏᴀʀᴅ.
 
 ---
 
-## ⚙️ Configuration Variables
+## 𝗖𝗢𝗠𝗠𝗔𝗡𝗗 𝗥𝗘𝗙𝗘𝗥𝗘𝗡𝗖𝗘
+
+```text
+# --- Public / User Commands ---
+/start              - Start the bot and access main dashboard
+/start <payload>    - Access private post / channel invite link
+/index              - Interactive A-Z directory of posts
+/stats              - System metrics (CPU, RAM, DB ping, uptime) [aliases: /system, /systerm]
+
+# --- Channel & Post Management ---
+/addchnl <id>       - Register a target channel [aliases: /addch, /addchat]
+/remchnl <id>       - Remove channel from database [aliases: /remch, /delchnl, /delch, /delchat]
+/storedlinks        - Directory of stored channels & invite links
+/managepost         - Create, edit, and configure managed posts
+/connect            - Connect discussion group for auto-reply [alias: /cgc]
+
+# --- Auto-Delete & Expiry Control ---
+/autodel            - Configure message auto-delete & link expiry timers [alias: /autodelete]
+
+# --- Force-Subscription (FSub) ---
+/addfsub <id>       - Add a channel to Force-Subscription
+/remfsub <id>       - Remove a channel from Force-Subscription [alias: /delfsub]
+/fsublist           - List active Force-Sub channels [aliases: /listfsub, /channels]
+/reqfsub            - Toggle direct join vs join-request mode
+
+# --- Broadcast Engine ---
+/broadcast          - (Reply to message) Broadcast to all users
+
+# --- User Moderation & Bans ---
+/ban <id>           - Ban a user from the bot
+/unban <id>         - Unban a user
+/banlist            - View and manage banned users [aliases: /banned_users, /bans]
+
+# --- Admin Delegation & Diagnostics ---
+/addadmin <id>     - Grant admin privileges to a user [alias: /addadmin]
+/removeadmin <id>  - Revoke admin privileges [aliases: /remadmin, /deladmin]
+/adminslist        - List all registered bot administrators [aliases: /adminlist, /admins]
+/metrics            - Real-time operational & memory telemetry
+```
+
+---
+
+## 𝗖𝗢𝗡𝗙𝗜𝗚𝗨𝗥𝗔𝗧𝗜𝗢𝗡 𝗩𝗔𝗥𝗜𝗔𝗕𝗟𝗘𝗦
 
 | Variable | Description |
 | :--- | :--- |
@@ -94,12 +124,3 @@ High-performance, observable Telegram link-sharing, force-subscription, channel 
 
 ---
 
-## 🚀 Running Locally
-
-```bash
-# 1. Install dependencies
-pip install -r requirements.txt
-
-# 2. Run the bot
-python bot.py
-```
