@@ -1,0 +1,21 @@
+name: 💡 Feature Request
+description: Suggest an idea or new command for LinkShare bot
+title: "[FEATURE]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to make LinkShare bot better? Let us know below!
+  - type: textarea
+    id: feature-description
+    attributes:
+      label: Feature Description
+      description: A clear and concise description of what you would like the bot to do.
+    validations:
+      required: true
+  - type: textarea
+    id: proposed-solution
+    attributes:
+      label: Proposed Solution or Implementation
+      description: How should this work? Any specific command syntax or UI buttons?
