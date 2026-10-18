@@ -1,9 +1,11 @@
 
+import asyncio
+import time
 import motor.motor_asyncio
 import base64
 from config import DB_URI, DB_NAME
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import List, Optional, Any
 
 dbclient = motor.motor_asyncio.AsyncIOMotorClient(DB_URI)
 database = dbclient[DB_NAME]
@@ -390,9 +392,81 @@ async def remove_fsub_channel(channel_id: int) -> bool:
     return await Rexy.rem_channel(channel_id)
 
 class DARKXSIDE78:
+    col = user_data
+    broadcast_checkpoints = database['broadcast_checkpoints']
+    broadcast_ledger = database['broadcast_ledger']
+    auto_delete = database['auto_delete']
+
+    client: Optional[Any] = None
+
     @staticmethod
     async def is_admin(user_id: int) -> bool:
         return await is_admin(user_id)
+
+    @staticmethod
+    async def delete_user(user_id: int) -> bool:
+        return await del_user(user_id)
+
+    @staticmethod
+    async def schedule_auto_delete(chat_id: int, message_ids: List[int], delay: int, client: Optional[Any] = None):
+        """Schedule durable auto-delete for messages."""
+        auto_del_col = database['auto_delete']
+        delete_at = time.time() + delay
+        try:
+            await auto_del_col.insert_one({
+                "chat_id": chat_id,
+                "message_ids": message_ids,
+                "delete_at": delete_at,
+                "created_at": datetime.now()
+            })
+        except Exception as e:
+            print(f"Error saving auto-delete record: {e}")
+
+        async def _delete_later():
+            try:
+                await asyncio.sleep(delay)
+                cl = client or getattr(DARKXSIDE78, "client", None)
+                if not cl:
+                    import sys
+                    main_mod = sys.modules.get('__main__')
+                    if main_mod and hasattr(main_mod, 'Bot'):
+                        cl = getattr(main_mod.Bot, 'current', None)
+                if cl:
+                    await cl.delete_messages(chat_id=chat_id, message_ids=message_ids)
+                else:
+                    print(f"[AUTODEL] Could not delete {message_ids} in {chat_id}: no client instance available")
+            except Exception as e:
+                print(f"Error during auto-delete execution: {e}")
+            finally:
+                try:
+                    await auto_del_col.delete_one({"chat_id": chat_id, "delete_at": delete_at})
+                except Exception:
+                    pass
+
+        asyncio.create_task(_delete_later())
+
+    @staticmethod
+    def start_worker(client: Any):
+        """Starts background worker to process durable auto-deletes across bot restarts."""
+        DARKXSIDE78.client = client
+        auto_del_col = database['auto_delete']
+
+        async def _worker():
+            while True:
+                try:
+                    now = time.time()
+                    expired = await auto_del_col.find({"delete_at": {"$lte": now}}).to_list(100)
+                    for doc in expired:
+                        try:
+                            await client.delete_messages(chat_id=doc["chat_id"], message_ids=doc["message_ids"])
+                        except Exception:
+                            pass
+                        await auto_del_col.delete_one({"_id": doc["_id"]})
+                except Exception:
+                    pass
+                await asyncio.sleep(3)
+
+        asyncio.create_task(_worker())
 
     @staticmethod
     async def get_admin_ids() -> List[int]:
