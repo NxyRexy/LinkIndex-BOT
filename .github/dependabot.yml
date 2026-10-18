@@ -1,13 +1,84 @@
+# ==============================================================================
+#  ✦ GITHUB DEPENDABOT CONFIGURATION
+#  ✦ Automated Dependency & Security Intelligence
+# ==============================================================================
+
 version: 2
 updates:
-  # Maintain dependencies for GitHub Actions
-  - package-ecosystem: "github-actions"
-    directory: "/"
-    schedule:
-      interval: "monthly"
-
-  # Maintain dependencies for Python pip requirements
+  # --------------------------------------------------------------------------
+  # 1. Python (pip / requirements.txt)
+  # --------------------------------------------------------------------------
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 10
+    target-branch: "main"
+    labels:
+      - "dependencies"
+      - "python"
+      - "automated-pr"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+    rebase-strategy: "auto"
+    groups:
+      python-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # Protect custom/pinned Pyrogram engines from breaking upstream rewrites
+      - dependency-name: "kurigram"
+      - dependency-name: "WarpCrypto"
+
+  # --------------------------------------------------------------------------
+  # 2. Dockerfile & Base Image Tracking
+  # --------------------------------------------------------------------------
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "sunday"
+      time: "04:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    target-branch: "main"
+    labels:
+      - "dependencies"
+      - "docker"
+      - "container"
+    commit-message:
+      prefix: "build(docker)"
+      include: "scope"
+    rebase-strategy: "auto"
+
+  # --------------------------------------------------------------------------
+  # 3. GitHub Actions Workflows
+  # --------------------------------------------------------------------------
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+      day: "first-day"
+      time: "04:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    target-branch: "main"
+    labels:
+      - "dependencies"
+      - "ci/cd"
+      - "github-actions"
+    commit-message:
+      prefix: "ci(actions)"
+      include: "scope"
+    rebase-strategy: "auto"
+    groups:
+      actions-all:
+        patterns:
+          - "*"
