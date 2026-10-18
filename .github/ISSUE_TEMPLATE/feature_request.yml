@@ -1,21 +1,46 @@
-name: 💡 Feature Request
-description: Suggest an idea or new command for LinkShare bot
-title: "[FEATURE]: "
-labels: ["enhancement"]
+name: "💡 Feature Proposal"
+description: "Suggest an improvement, new command, or UI enhancement"
+title: "feat: [Short title of requested feature]"
+labels: ["enhancement", "proposal"]
 body:
   - type: markdown
     attributes:
       value: |
-        Have an idea to make LinkShare bot better? Let us know below!
+        ### ✦ LinkShare Feature Suggestion
+        Have an awesome idea to improve user experience or add new administrative capabilities? Pitch it below!
+
   - type: textarea
-    id: feature-description
+    id: problem-statement
     attributes:
-      label: Feature Description
-      description: A clear and concise description of what you would like the bot to do.
+      label: "Problem or Motivation"
+      description: "Is this feature related to a current limitation or workflow bottleneck?"
+      placeholder: "Managing 100+ categories currently requires..."
     validations:
       required: true
+
   - type: textarea
-    id: proposed-solution
+    id: proposed-feature
     attributes:
-      label: Proposed Solution or Implementation
-      description: How should this work? Any specific command syntax or UI buttons?
+      label: "Detailed Feature Specification"
+      description: "Describe how this feature should work in detail (command syntax, keyboard buttons, flow)."
+      placeholder: "Add a new command `/...` that allows admins to..."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: target-audience
+    attributes:
+      label: "Target Scope"
+      description: "Who benefits from this feature?"
+      options:
+        - "Bot Administrators & Owner"
+        - "End Users & Channel Members"
+        - "Both Admins & Members"
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternative Solutions Considered"
+      description: "Any other workarounds or third-party implementations you evaluated?"
