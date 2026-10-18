@@ -79,7 +79,6 @@ WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss s�
 /remchnl <id>       - Remove channel from database [aliases: /remch, /delchnl, /delch, /delchat]
 /storedlinks        - Directory of stored channels & invite links
 /managepost         - Create, edit, and configure managed posts
-/connect            - Connect discussion group for auto-reply [alias: /cgc]
 /indexcategory <n>  - Create a new category for indexed posts [aliases: /addcategory, /newcategory]
 /renamecategory     - Rename category (<old> | <new>)
 /delcategory <n>    - Delete a category & unlink its posts [aliases: /delcategoty, /remcategory]
