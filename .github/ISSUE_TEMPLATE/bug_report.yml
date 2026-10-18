@@ -1,33 +1,79 @@
-name: 🐛 Bug Report
-description: Report an issue or bug with LinkShare bot
-title: "[BUG]: "
-labels: ["bug"]
+name: "🐛 Bug Report"
+description: "Submit a detailed bug or error encountered in LinkShare bot"
+title: "fix: [Short summary of the bug]"
+labels: ["bug", "triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report this issue! Please provide as much detail as possible.
+        ### ✦ Bug Investigation Form
+        Thank you for reporting! Clear and concise bug reports help us maintain 100% bot reliability.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Component Affected"
+      description: "Select which module or feature experienced the error"
+      options:
+        - "Post Management (/managepost)"
+        - "Index Directory & Categories (/index, /indexcategory)"
+        - "Force-Subscription (/addfsub, /reqfsub)"
+        - "Auto-Delete Engine (/autodel)"
+        - "Broadcast Engine (/broadcast)"
+        - "Tools & Diagnostics (/eval, /sh, /logs, /restart, /ping)"
+        - "Database / MongoDB Connection"
+        - "Other"
+    validations:
+      required: true
+
   - type: textarea
     id: what-happened
     attributes:
-      label: What happened?
-      description: A clear and concise description of the bug.
+      label: "Bug Description"
+      description: "A clear, concise description of what went wrong."
+      placeholder: "When running command /..., the bot raised an unhandled exception..."
     validations:
       required: true
+
   - type: textarea
     id: reproduction
     attributes:
-      label: Steps To Reproduce
-      description: Steps to reproduce the behavior.
+      label: "Steps to Reproduce"
+      description: "Provide the exact sequence of steps to trigger the bug"
       placeholder: |
-        1. Run command '/...'
-        2. Click button '...'
-        3. See error
+        1. Executed '/index'
+        2. Tapped on category button '...'
+        3. Observed error / crash
     validations:
       required: true
+
+  - type: dropdown
+    id: deployment-env
+    attributes:
+      label: "Deployment Environment"
+      description: "Where is the bot running?"
+      options:
+        - "Linux VPS (Ubuntu/Debian)"
+        - "Docker Container"
+        - "Render / Railway / Heroku / Koyeb"
+        - "Local Windows / PowerShell"
+        - "Other"
+    validations:
+      required: true
+
   - type: textarea
     id: logs
     attributes:
-      label: Relevant Log Output
-      description: Please copy and paste any relevant logs from `/logs` or terminal output.
+      label: "Relevant Log Output"
+      description: "Paste relevant output from `/logs` or your console terminal."
       render: shell
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "Validation Checklist"
+      options:
+        - label: "I have confirmed the bot token and DB URI are properly configured."
+          required: true
+        - label: "I made sure no API keys, bot tokens, or private secrets are pasted in this report."
+          required: true
