@@ -46,7 +46,7 @@ WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss s�
 ### 𝗙𝗦𝗚 — ғᴏʀᴄᴇ-sᴜʙsᴄʀɪᴘᴛɪᴏɴ ɢᴀᴛᴇᴡᴀʏ
 ᴀɴ ᴀᴜᴛʜᴏʀɪᴛᴀᴛɪᴠᴇ ᴍᴜʟᴛɪ-ᴄʜᴀɴɴᴇʟ ɢᴀᴛᴇᴋᴇᴇᴘᴇʀ sᴜᴘᴘᴏʀᴛɪɴɢ ʙᴏᴛʜ ᴅɪʀᴇᴄᴛ ᴊᴏɪɴ ᴀɴᴅ ᴀᴅᴠᴀɴᴄᴇᴅ ᴊᴏɪɴ-ʀᴇǫᴜᴇsᴛ ᴍᴏᴅᴇs. ɪᴛ ᴄᴀᴄʜᴇs ᴜsᴇʀ ᴘᴇɴᴅɪɴɢ ʀᴇǫᴜᴇsᴛs, ᴠᴀʟɪᴅᴀᴛᴇs ᴍᴇᴍʙᴇʀsʜɪᴘ ɪɴ ᴀ sɪɴɢʟᴇ ᴘᴀss, ᴀɴᴅ ᴘʀᴇᴠᴇɴᴛs ᴜɴᴀᴜᴛʜᴏʀɪᴢᴇᴅ ᴄᴏɴᴛᴇɴᴛ ᴀᴄᴄᴇss.
 
-### 𝗣𝗠Ｅ — ᴘᴏsᴛ ᴍᴀɴᴀɢᴇᴍᴇɴᴛ ᴇɴɢɪɴᴇ
+### 𝗣𝗠𝗘 — ᴘᴏsᴛ ᴍᴀɴᴀɢᴇᴍᴇɴᴛ ᴇɴɢɪɴᴇ
 ᴀɴ ɪɴᴛᴇʀᴀᴄᴛɪᴠᴇ, sᴛᴀᴛᴇғᴜʟ ᴅᴀsʜʙᴏᴀʀᴅ ғᴏʀ ᴄʀᴇᴀᴛɪɴɢ ᴀɴᴅ ᴄᴜsᴛᴏᴍɪᴢɪɴɢ ᴍᴀɴᴀɢᴇᴅ ᴘᴏsᴛs. sᴜᴘᴘᴏʀᴛs ʟɪᴠᴇ ᴘʜᴏᴛᴏ ʀᴇᴘʟᴀᴄᴇᴍᴇɴᴛ, ᴅʏɴᴀᴍɪᴄ ɪɴʟɪɴᴇ ʙᴜᴛᴛᴏɴs, ᴘᴏᴘᴜᴘ ᴀʟᴇʀᴛs, ᴀ-ᴢ ᴀʟᴘʜᴀʙᴇᴛ ɪɴᴅᴇxɪɴɢ, ᴀɴᴅ ɢʀᴏᴜᴘ ᴀᴜᴛᴏ-ʀᴇᴘʟʏ (ᴄɢᴄ) ʙɪɴᴅɪɴɢs.
 
 ### 𝗗𝗔𝗗 — ᴅᴜʀᴀʙʟᴇ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ
@@ -55,7 +55,7 @@ WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss s�
 ### 𝗕𝗣𝗘 — ʙʀᴏᴀᴅᴄᴀsᴛ ᴘʟᴀᴛғᴏʀᴍ ᴇɴɢɪɴᴇ
 ᴀ ʜɪɢʜ-ᴛʜʀᴏᴜɢʜᴘᴜᴛ ʙʀᴏᴀᴅᴄᴀsᴛ ᴄᴏᴏʀᴅɪɴᴀᴛᴏʀ ᴡɪᴛʜ ᴛʀᴜᴇ ᴄᴀs ᴄʜᴇᴄᴋᴘᴏɪɴᴛs, ɢʟᴏʙᴀʟ ʀᴀᴛᴇ ʟɪᴍɪᴛɪɴɢ (20 ʀᴘs), ᴀ ᴢᴇʀᴏ-ᴅʀᴏᴘ ʀᴏʟʟɪɴɢ ᴄɪʀᴄᴜɪᴛ ʙʀᴇᴀᴋᴇʀ, ᴅᴜʀᴀʙʟᴇ ᴘᴀᴜsᴇ/ʀᴇsᴜᴍᴇ sᴛᴀᴛᴇ, ᴀɴᴅ ʟɪᴠᴇ ᴜɪ ᴘʀᴏɢʀᴇss ᴛʀᴀᴄᴋɪɴɢ.
 
-### 𝗕Ｃ𝗣 — ʙᴀɴ ᴄᴏɴᴛʀᴏʟ ᴘʟᴀɴᴇ
+### 𝗕𝗖𝗣 — ʙᴀɴ ᴄᴏɴᴛʀᴏʟ ᴘʟᴀɴᴇ
 ᴀ ʜɪɢʜ-ᴇɴᴛʀᴏᴘʏ ᴜsᴇʀ ᴍᴏᴅᴇʀᴀᴛɪᴏɴ sʏsᴛᴇᴍ ᴡɪᴛʜ ᴏ(1) ɪɴᴅᴇxᴇᴅ ʟᴏᴏᴋᴜᴘs, ᴘᴇʀsɪsᴛᴇɴᴛ ʙᴀɴ ʀᴇᴄᴏʀᴅs, ᴘᴀɢɪɴᴀᴛᴇᴅ ʙᴀɴ ʟɪsᴛs, ᴀɴᴅ ǫᴜɪᴄᴋ-ᴜɴʙᴀɴ ᴄᴏɴᴛʀᴏʟs.
 
 ### 𝗔𝗗𝗠 — ᴀᴅᴍɪɴ ᴅᴇʟᴇɢᴀᴛɪᴏɴ ᴍᴏᴅᴜʟᴇ
@@ -73,7 +73,6 @@ WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss s�
 /start              - Start the bot and access main dashboard
 /start <payload>    - Access private post / channel invite link
 /index              - Interactive A-Z directory of posts
-/stats              - System metrics (CPU, RAM, DB ping, uptime) [aliases: /system, /systerm]
 
 # --- Channel & Post Management ---
 /addchnl <id>       - Register a target channel [aliases: /addch, /addchat]
@@ -100,9 +99,10 @@ WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss s�
 /banlist            - View and manage banned users [aliases: /banned_users, /bans]
 
 # --- Admin Delegation & Diagnostics ---
-/addadmin <id>     - Grant admin privileges to a user [alias: /addadmin]
-/removeadmin <id>  - Revoke admin privileges [aliases: /remadmin, /deladmin]
-/adminslist        - List all registered bot administrators [aliases: /adminlist, /admins]
+/stats              - System metrics (CPU, RAM, DB ping, uptime) [aliases: /system, /systerm]
+/addadmin <id>      - Grant admin privileges to a user [alias: /add_admin]
+/removeadmin <id>   - Revoke admin privileges [aliases: /remadmin, /deladmin, /remove_admin]
+/adminslist         - List all registered bot administrators [aliases: /adminlist, /admins, /admins_list]
 /metrics            - Real-time operational & memory telemetry
 ```
 
