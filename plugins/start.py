@@ -16,7 +16,7 @@ from bot import Bot
 from datetime import datetime, timedelta
 from config import *
 from database.database import *
-from plugins.links import revoke_invite_after_5_minutes
+from plugins.links import revoke_invite_after_delay, revoke_invite_after_5_minutes
 from plugins.fsub import fsub_svc
 from helper_func import *
 
@@ -193,13 +193,20 @@ async def get_chat_title_fast(client: Bot, channel_id: int, cached_title: Option
 async def get_or_create_invite_link(client: Bot, channel_id: int, is_request: bool) -> Tuple[str, bool]:
     """Get active link from cache or generate a new one concurrently."""
     current_time = datetime.now()
+    try:
+        from plugins.autodel import autodel_svc
+        link_expiry = await autodel_svc.get_link_expiry()
+    except Exception:
+        link_expiry = 600
+
+    cache_ttl = max(30, link_expiry - 30)
     cached = channel_cache.get(channel_id, {})
     
     invite_link = cached.get("current_invite_link")
     is_request_link = cached.get("is_request_link", is_request)
     created_at = cached.get("invite_link_created_at")
     
-    if invite_link and created_at and (current_time - created_at).total_seconds() < 570:
+    if invite_link and created_at and (current_time - created_at).total_seconds() < cache_ttl:
         return invite_link, is_request_link
 
     async with channel_locks[channel_id]:
@@ -208,14 +215,14 @@ async def get_or_create_invite_link(client: Bot, channel_id: int, is_request: bo
         is_request_link = cached.get("is_request_link", is_request)
         created_at = cached.get("invite_link_created_at")
         
-        if invite_link and created_at and (current_time - created_at).total_seconds() < 570:
+        if invite_link and created_at and (current_time - created_at).total_seconds() < cache_ttl:
             return invite_link, is_request_link
 
         if not invite_link:
             old_link_info = await get_current_invite_link(channel_id)
             if old_link_info:
                 link_created_time = await get_link_creation_time(channel_id)
-                if link_created_time and (current_time - link_created_time).total_seconds() < 570:
+                if link_created_time and (current_time - link_created_time).total_seconds() < cache_ttl:
                     invite_link = old_link_info["invite_link"]
                     is_request_link = old_link_info["is_request"]
                     if channel_id not in channel_cache:
@@ -235,7 +242,7 @@ async def get_or_create_invite_link(client: Bot, channel_id: int, is_request: bo
 
         invite = await client.create_chat_invite_link(
             chat_id=channel_id,
-            expire_date=current_time + timedelta(minutes=10),
+            expire_date=current_time + timedelta(seconds=link_expiry),
             creates_join_request=is_request
         )
         new_link = invite.invite_link
@@ -295,28 +302,61 @@ async def process_start_payload(client: Client, chat_id: int, user: Any, payload
             ]
         )
 
+        try:
+            from plugins.autodel import autodel_svc, convert_time
+            autodel_enabled, autodel_timer = await autodel_svc.get_settings()
+            link_expiry = await autodel_svc.get_link_expiry()
+        except Exception:
+            autodel_enabled, autodel_timer = False, 0
+            link_expiry = 600
+
+        if autodel_enabled and autodel_timer > 0:
+            expire_text = f"⧗ ʟɪɴᴋ ᴇxᴘɪʀᴇs ɪɴ {convert_time(link_expiry)}.. ᴀɴᴅ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇs ɪɴ {convert_time(autodel_timer)}.."
+        else:
+            expire_text = f"⧗ ʟɪɴᴋ ᴇxᴘɪʀᴇs ɪɴ {convert_time(link_expiry)}.."
+
         caption = (
             f"<blockquote>✦ <b>ʜᴇʟʟᴏ</b>, {user_name} ››</blockquote>\n\n"
             f"◍ <b>ʜᴇʀᴇ ɪs ʏᴏᴜʀ ʟɪɴᴋ ғᴏʀ</b>\n"
             f"「 {chat_title} 」\n\n"
-            f"<blockquote><b>⧗ ʟɪɴᴋ ᴇxᴘɪʀᴇs ɪɴ 9 ᴍɪɴ..</b> ↻ ᴄʟɪᴄᴋ ʀᴇʟᴏᴀᴅ ɪғ ɪᴛ ᴇxᴘɪʀᴇs.</blockquote>"
+            f"<blockquote><b>{expire_text}</b> ↻ ᴄʟɪᴄᴋ ʀᴇʟᴏᴀᴅ ɪғ ɪᴛ ᴇxᴘɪʀᴇs.</blockquote>"
         )
 
         file_id = cached_file_ids.get(LINK_PIC, LINK_PIC)
-        sent_msg = await client.send_photo(
-            chat_id=chat_id,
-            photo=file_id,
-            caption=caption,
-            reply_markup=button,
-            parse_mode=ParseMode.HTML,
-        )
-        if sent_msg and sent_msg.photo:
-            cached_file_ids[LINK_PIC] = sent_msg.photo.file_id
+        try:
+            sent_msg = await client.send_photo(
+                chat_id=chat_id,
+                photo=file_id,
+                caption=caption,
+                reply_markup=button,
+                parse_mode=ParseMode.HTML,
+            )
+            if sent_msg and sent_msg.photo:
+                cached_file_ids[LINK_PIC] = sent_msg.photo.file_id
+        except Exception as photo_err:
+            print(f"Failed to send start link photo ({photo_err}), falling back to text")
+            sent_msg = await client.send_message(
+                chat_id=chat_id,
+                text=caption,
+                reply_markup=button,
+                parse_mode=ParseMode.HTML,
+                disable_web_page_preview=True,
+            )
+
         if sent_msg:
             user_last_refresh[(user_id, sent_msg.id)] = datetime.now()
             post_invite_links[(chat_id, sent_msg.id)] = invite_link
 
-        create_safe_task(revoke_invite_after_5_minutes(client, channel_id, invite_link, is_request_link))
+            if autodel_enabled and autodel_timer > 0:
+                from database.database import DARKXSIDE78
+                await DARKXSIDE78.schedule_auto_delete(
+                    chat_id=chat_id,
+                    message_ids=[sent_msg.id],
+                    delay=autodel_timer,
+                    client=client,
+                )
+
+        create_safe_task(revoke_invite_after_delay(client, channel_id, invite_link, is_request_link, delay=link_expiry))
         return sent_msg
 
     except FloodWait as e:
@@ -357,7 +397,7 @@ async def start_command(client: Bot, message: Message):
 WAIT_MSG = "<b>Processing...</b>"
 
 
-@Bot.on_callback_query()
+@Bot.on_callback_query(filters.regex(r"^(?:close|close_str|about|channels|start|home|refresh_)"))
 async def cb_handler(client: Bot, query: CallbackQuery):
     data = query.data  
     chat_id = query.message.chat.id
@@ -454,10 +494,16 @@ async def cb_handler(client: Bot, query: CallbackQuery):
                 except Exception as e:
                     print(f"Old post invite revoke failed (non-fatal): {e}")
 
+            try:
+                from plugins.autodel import autodel_svc
+                link_expiry = await autodel_svc.get_link_expiry()
+            except Exception:
+                link_expiry = 600
+
             # Generate fresh invite link specifically for this post
             invite = await client.create_chat_invite_link(
                 chat_id=channel_id,
-                expire_date=now + timedelta(minutes=10),
+                expire_date=now + timedelta(seconds=link_expiry),
                 creates_join_request=is_request
             )
             invite_link = invite.invite_link
@@ -480,7 +526,9 @@ async def cb_handler(client: Bot, query: CallbackQuery):
                 print(f"Edit reply markup warning: {em}")
 
             await query.answer("✓ ʟɪɴᴋ ʀᴇғʀᴇsʜᴇᴅ sᴜᴄᴄᴇssғᴜʟʟʏ!", show_alert=True)
-            create_safe_task(revoke_invite_after_5_minutes(client, channel_id, invite_link, is_request))
+            create_safe_task(revoke_invite_after_delay(client, channel_id, invite_link, is_request, delay=link_expiry))
         except Exception as e:
             print(f"Error refreshing link: {e}")
             await query.answer(f"ғᴀɪʟᴇᴅ ᴛᴏ ʀᴇғʀᴇsʜ ʟɪɴᴋ: {e}", show_alert=True)
+    else:
+        query.continue_propagation()
