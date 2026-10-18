@@ -29,7 +29,7 @@ async def restart_command(client: Client, message: Message) -> None:
     user = message.from_user
     uid = user.id if user else 0
 
-    if _on_cooldown(uid, "restart", cooldown=5.0):
+    if _on_cooldown(uid, "restart"):
         await message.reply_text("<b><blockquote>⧗ Pʟᴇᴀsᴇ ᴡᴀɪᴛ ʙᴇғᴏʀᴇ ʀᴇsᴛᴀʀᴛɪɴɢ ᴀɢᴀɪɴ...</blockquote></b>", parse_mode=ParseMode.HTML)
         return
 
