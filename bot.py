@@ -28,6 +28,10 @@ def _strip_reply_context_from_call(fn: Any, args: tuple, kwargs: Dict[str, Any])
     kwargs.pop("quote_offset", None)
     kwargs.pop("reply_to_chat_id", None)
     kwargs.pop("reply_to_story_id", None)
+    if "disable_web_page_preview" in kwargs:
+        if kwargs.pop("disable_web_page_preview", False):
+            from pyrogram.types import LinkPreviewOptions
+            kwargs["link_preview_options"] = LinkPreviewOptions(is_disabled=True)
     if args:
         try:
             sig = inspect.signature(fn)
@@ -137,6 +141,34 @@ def _install_anti_quote_enforcer() -> None:
 
         setattr(Message, reply_name, _clean_replier)
 
+    _MSG_EDIT_METHODS = ("edit_text", "edit_caption", "edit")
+    for edit_name in _MSG_EDIT_METHODS:
+        native_edit = getattr(Message, edit_name, None)
+        if not native_edit:
+            continue
+        @functools.wraps(native_edit)
+        async def _clean_msg_editor(self, *args, __orig_edit=native_edit, **kwargs):
+            if "disable_web_page_preview" in kwargs:
+                if kwargs.pop("disable_web_page_preview", False):
+                    from pyrogram.types import LinkPreviewOptions
+                    kwargs["link_preview_options"] = LinkPreviewOptions(is_disabled=True)
+            return await __orig_edit(self, *args, **kwargs)
+        setattr(Message, edit_name, _clean_msg_editor)
+
+    _CLIENT_EDIT_METHODS = ("edit_message_text", "edit_message_caption")
+    for c_edit_name in _CLIENT_EDIT_METHODS:
+        native_c_edit = getattr(Client, c_edit_name, None)
+        if not native_c_edit:
+            continue
+        @functools.wraps(native_c_edit)
+        async def _clean_client_editor(self, *args, __orig_c_edit=native_c_edit, **kwargs):
+            if "disable_web_page_preview" in kwargs:
+                if kwargs.pop("disable_web_page_preview", False):
+                    from pyrogram.types import LinkPreviewOptions
+                    kwargs["link_preview_options"] = LinkPreviewOptions(is_disabled=True)
+            return await __orig_c_edit(self, *args, **kwargs)
+        setattr(Client, c_edit_name, _clean_client_editor)
+
     Client._rexy_anti_quote_enforced = True
 
 
@@ -176,7 +208,8 @@ class Bot(Client):
     async def start(self, *args, **kwargs):
         await super().start()
         helper_func.startup()
-        from database.database import DARKXSIDE78
+        from database.database import DARKXSIDE78, init_mongo_indexes
+        helper_func.create_safe_task(init_mongo_indexes())
         DARKXSIDE78.start_worker(self)
         usr_bot_me = await self.get_me()
         self.uptime = datetime.now()
