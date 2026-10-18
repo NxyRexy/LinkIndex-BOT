@@ -216,6 +216,16 @@ class Bot(Client):
             helper_func.create_safe_task(ban_init())
         except Exception as e:
             self.LOGGER(__name__).warning(f"Failed to initialize ban plugin: {e}")
+        try:
+            from plugins.autodel import init as autodel_init
+            helper_func.create_safe_task(autodel_init(self))
+        except Exception as e:
+            self.LOGGER(__name__).warning(f"Failed to initialize autodel plugin: {e}")
+        try:
+            from plugins.stats import init as stats_init
+            helper_func.create_safe_task(stats_init(self))
+        except Exception as e:
+            self.LOGGER(__name__).warning(f"Failed to initialize stats plugin: {e}")
         usr_bot_me = await self.get_me()
         self.uptime = datetime.now()
 
@@ -254,6 +264,16 @@ class Bot(Client):
         try:
             from plugins.ban import shutdown as ban_shutdown
             await ban_shutdown()
+        except Exception:
+            pass
+        try:
+            from plugins.autodel import shutdown as autodel_shutdown
+            await autodel_shutdown()
+        except Exception:
+            pass
+        try:
+            from plugins.stats import shutdown as stats_shutdown
+            await stats_shutdown()
         except Exception:
             pass
         await super().stop()
