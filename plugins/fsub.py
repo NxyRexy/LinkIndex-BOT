@@ -238,10 +238,10 @@ metrics = FSubMetrics()
 #  | 3. GLOBAL STATE & CONCURRENCY LIMITS |
 # ═══════════════════════════════════════════════════════════
 
-chat_lookup_sem  = asyncio.Semaphore(5)
-membership_sem   = asyncio.Semaphore(8)
-invite_sem       = asyncio.Semaphore(3)
-admin_action_sem = asyncio.Semaphore(5)
+chat_lookup_sem  = asyncio.Semaphore(25)
+membership_sem   = asyncio.Semaphore(30)
+invite_sem       = asyncio.Semaphore(15)
+admin_action_sem = asyncio.Semaphore(15)
 
 # Global mutex for fast configuration writes (held ONLY during mutations, never across slow API loops)
 configuration_lock = asyncio.Lock()
@@ -1120,12 +1120,6 @@ async def _do_verify_single_channel(
         is_req_active = (chan_mode == "on") or glob_mode
         if is_req_active:
             is_pending = await Rexy.req_user_exist(channel_id, user_id)
-            if not is_pending:
-                for delay in (0.25, 0.5, 1.0):
-                    await asyncio.sleep(delay)
-                    if await Rexy.req_user_exist(channel_id, user_id):
-                        is_pending = True
-                        break
             result = VerificationResult.REQUEST_PENDING if is_pending else VerificationResult.NOT_SUBSCRIBED
         else:
             result = VerificationResult.NOT_SUBSCRIBED
@@ -1152,9 +1146,9 @@ async def _do_verify_single_channel(
             result = VerificationResult.TEMPORARY_ERROR
 
     if result == VerificationResult.SUBSCRIBED:
-        cache_ttl = 1.0  # Ultra-short burst-deduplication only, instant leave detection
+        cache_ttl = 30.0  # Cache verified subscription for 30s for blazing fast gateway traversal
     elif result in (VerificationResult.TEMPORARY_ERROR, VerificationResult.REQUEST_PENDING):
-        cache_ttl = 2.0
+        cache_ttl = 15.0
     else:
         cache_ttl = 0.0  # Never cache not_subscribed so immediate re-checks after joining are instant
 
@@ -1602,6 +1596,11 @@ class FsubService:
         decision = await evaluate_user_access(client, user_id, channels)
         return decision.outcome == AccessOutcome.ALLOW
 
+    async def check_access(self, client: Client, user_id: int) -> VerificationDecision:
+        """Returns the full VerificationDecision directly to eliminate redundant evaluation calls."""
+        channels = await self.list_channels()
+        return await evaluate_user_access(client, user_id, channels)
+
     async def render_not_joined(
         self,
         client: Client,
@@ -1609,6 +1608,7 @@ class FsubService:
         specific_missing: Optional[list[int]] = None,
         user_id: Optional[int] = None,
         payload: Optional[str] = None,
+        decision: Optional[VerificationDecision] = None,
     ) -> None:
         effective_user_id = user_id or (message.from_user.id if message.from_user else None)
         if not effective_user_id or rate_limiter.is_render_limited(effective_user_id):
@@ -1616,7 +1616,12 @@ class FsubService:
 
         metrics.fsub_renders += 1
         all_channels = await self.list_channels()
-        channels = specific_missing if specific_missing is not None else all_channels
+        if specific_missing is not None:
+            channels = specific_missing
+        elif decision is not None:
+            channels = decision.missing_channels
+        else:
+            channels = all_channels
         req_mode = await self.get_request_fsub()
 
         action_data = {}
