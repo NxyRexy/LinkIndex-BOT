@@ -80,6 +80,9 @@ WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss s�
 /storedlinks        - Directory of stored channels & invite links
 /managepost         - Create, edit, and configure managed posts
 /connect            - Connect discussion group for auto-reply [alias: /cgc]
+/indexcategory <n>  - Create a new category for indexed posts [aliases: /addcategory, /newcategory]
+/renamecategory     - Rename category (<old> | <new>)
+/delcategory <n>    - Delete a category & unlink its posts [aliases: /delcategoty, /remcategory]
 
 # --- Auto-Delete & Expiry Control ---
 /autodel            - Configure message auto-delete & link expiry timers [alias: /autodelete]
@@ -104,7 +107,7 @@ WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss s�
 /ping               - Check Telegram API response latency
 /addadmin <id>      - Grant admin privileges to a user [alias: /add_admin]
 /removeadmin <id>   - Revoke admin privileges [aliases: /remadmin, /deladmin, /remove_admin]
-/adminlist         - List all registered bot administrators [aliases: /adminlist, /admins, /admins_list]
+/adminslist         - List all registered bot administrators [aliases: /adminlist, /admins, /admins_list]
 /metrics            - Real-time operational & memory telemetry
 ```
 
