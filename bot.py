@@ -211,6 +211,11 @@ class Bot(Client):
         from database.database import DARKXSIDE78, init_mongo_indexes
         helper_func.create_safe_task(init_mongo_indexes())
         DARKXSIDE78.start_worker(self)
+        try:
+            from plugins.ban import init as ban_init
+            helper_func.create_safe_task(ban_init())
+        except Exception as e:
+            self.LOGGER(__name__).warning(f"Failed to initialize ban plugin: {e}")
         usr_bot_me = await self.get_me()
         self.uptime = datetime.now()
 
@@ -218,7 +223,7 @@ class Bot(Client):
         try:
             await self.send_message(
                 chat_id=OWNER_ID,
-                text="<b><blockquote>🤖 Bot Restarted ♻️</blockquote></b>",
+                text="<b><blockquote>🤖 Bot Restarted</blockquote></b>",
                 parse_mode=ParseMode.HTML
             )
         except Exception as e:
@@ -244,6 +249,11 @@ class Bot(Client):
         try:
             from plugins.broadcast import broadcast_svc
             await broadcast_svc.shutdown_all()
+        except Exception:
+            pass
+        try:
+            from plugins.ban import shutdown as ban_shutdown
+            await ban_shutdown()
         except Exception:
             pass
         await super().stop()
