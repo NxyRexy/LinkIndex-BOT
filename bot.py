@@ -159,6 +159,8 @@ async def web_server():
     return web_app
 
 class Bot(Client):
+    current = None
+
     def __init__(self):
         super().__init__(
             name="Bot",
@@ -169,10 +171,13 @@ class Bot(Client):
             bot_token=TG_BOT_TOKEN,
         )
         self.LOGGER = LOGGER
+        Bot.current = self
 
     async def start(self, *args, **kwargs):
         await super().start()
         helper_func.startup()
+        from database.database import DARKXSIDE78
+        DARKXSIDE78.start_worker(self)
         usr_bot_me = await self.get_me()
         self.uptime = datetime.now()
 
@@ -203,6 +208,11 @@ class Bot(Client):
 
     async def stop(self, *args):
         helper_func.shutdown()
+        try:
+            from plugins.broadcast import broadcast_svc
+            await broadcast_svc.shutdown_all()
+        except Exception:
+            pass
         await super().stop()
         self.LOGGER(__name__).info("Bot stopped.")
 
