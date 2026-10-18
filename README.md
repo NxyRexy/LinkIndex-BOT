@@ -105,6 +105,11 @@ WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss s�
 /stats              - System metrics (CPU, RAM, DB ping, uptime) [aliases: /system, /systerm]
 /restart            - Cleanly restart bot services [alias: /reboot]
 /ping               - Check Telegram API response latency
+/clearcache         - Invalidate all in-memory caches [alias: /flushcache]
+/logs [lines]       - View live bot logs & download log document [alias: /log]
+/clearlogs          - Purge/truncate bot log file [aliases: /cleanlogs, /purgelogs]
+/eval <code>        - Execute async Python code (Owner only) [aliases: /py, /run]
+/sh <cmd>           - Execute host shell command (Owner only) [aliases: /shell, /terminal]
 /addadmin <id>      - Grant admin privileges to a user [alias: /add_admin]
 /removeadmin <id>   - Revoke admin privileges [aliases: /remadmin, /deladmin, /remove_admin]
 /adminslist         - List all registered bot administrators [aliases: /adminlist, /admins, /admins_list]
