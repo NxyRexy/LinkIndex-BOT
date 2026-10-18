@@ -40,15 +40,28 @@ def get_start_keyboard() -> InlineKeyboardMarkup:
         ],
     ])
 
+def format_start_msg(user: Any = None) -> str:
+    """Formats START_MSG with a clickable user mention."""
+    if user:
+        name = escape_html(user.first_name or "User")
+        mention = f"<a href='tg://openmessage?user_id={user.id}'>{name}</a>"
+    else:
+        mention = "User"
+    try:
+        return START_MSG.format(mention=mention)
+    except Exception:
+        return START_MSG
+
 async def send_start_panel(client: Client, chat_id: int, user: Any = None):
     """Sends the standard start panel with START_PIC and dev/about/close buttons."""
     keyboard = get_start_keyboard()
+    caption = format_start_msg(user)
     file_id = cached_file_ids.get(START_PIC, START_PIC)
     try:
         sent = await client.send_photo(
             chat_id=chat_id,
             photo=file_id,
-            caption=START_MSG,
+            caption=caption,
             reply_markup=keyboard,
             parse_mode=ParseMode.HTML,
         )
@@ -62,7 +75,7 @@ async def send_start_panel(client: Client, chat_id: int, user: Any = None):
                 sent = await client.send_photo(
                     chat_id=chat_id,
                     photo=START_PIC,
-                    caption=START_MSG,
+                    caption=caption,
                     reply_markup=keyboard,
                     parse_mode=ParseMode.HTML,
                 )
@@ -73,7 +86,7 @@ async def send_start_panel(client: Client, chat_id: int, user: Any = None):
                 print(f"Failed to send start panel photo: {ex}")
         return await client.send_message(
             chat_id=chat_id,
-            text=START_MSG,
+            text=caption,
             reply_markup=keyboard,
             parse_mode=ParseMode.HTML,
         )
@@ -358,9 +371,10 @@ async def start_command(client: Bot, message: Message):
     parts = text.split(" ", 1)
     payload = parts[1].strip() if len(parts) > 1 else None
 
-    # Force-Subscription check via fsub.py core
-    if not await fsub_svc.is_subscribed(client, user_id):
-        return await fsub_svc.render_not_joined(client, message, payload=payload)
+    # Force-Subscription check via fsub.py core (single-pass evaluation)
+    decision = await fsub_svc.check_access(client, user_id)
+    if decision.outcome.name != "ALLOW":
+        return await fsub_svc.render_not_joined(client, message, payload=payload, decision=decision)
 
     if payload:
         try:
@@ -394,11 +408,14 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         
         await query.edit_message_media(
             InputMediaPhoto(
-                "https://envs.sh/Wdj.jpg",
+                ABOUT_PIC,
                 ABOUT_TXT
             ),
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton('ʙᴀᴄᴋ', callback_data='start'), InlineKeyboardButton('ᴄʟᴏsᴇ', callback_data='close')]
+                [
+                    InlineKeyboardButton('ʙᴀᴄᴋ', callback_data='start'),
+                    InlineKeyboardButton('ᴄʟᴏsᴇ', callback_data='close_str', style=ButtonStyle.DANGER)
+                ]
             ]),
         )
 
@@ -416,21 +433,22 @@ async def cb_handler(client: Bot, query: CallbackQuery):
             [InlineKeyboardButton("ᴅᴇᴠ", user_id=_DEV_USER_ID)],
             [
                 InlineKeyboardButton("ᴀʙᴏᴜᴛ", callback_data="about"),
-                InlineKeyboardButton("ᴄʟᴏsᴇ", callback_data="close_str"),
+                InlineKeyboardButton("ᴄʟᴏsᴇ", callback_data="close_str", style=ButtonStyle.DANGER),
             ],
         ])
+        caption = format_start_msg(query.from_user)
         try:
             await query.edit_message_media(
                 InputMediaPhoto(
                     START_PIC,
-                    START_MSG
+                    caption
                 ),
                 reply_markup=keyboard
             )
         except Exception as e:
             print(f"Error sending start/home photo: {e}")
             await query.edit_message_text(
-                START_MSG,
+                caption,
                 reply_markup=keyboard,
                 parse_mode=ParseMode.HTML
             )
