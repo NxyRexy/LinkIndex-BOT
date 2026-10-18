@@ -7,9 +7,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import html
+import logging
 import time
+import unicodedata
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Tuple, Any
+
+logger = logging.getLogger(__name__)
 
 from pyrogram import Client, filters
 from pyrogram.enums import ButtonStyle, ParseMode, ChatType, ChatMemberStatus
@@ -33,8 +37,11 @@ from pyrogram.types import (
     InlineKeyboardButton,
     CopyTextButton,
     Message,
-    CallbackQuery
+    CallbackQuery,
+    LinkPreviewOptions
 )
+
+NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 from bot import Bot
 from config import OWNER_ID, DATABASE_CHANNEL
@@ -125,17 +132,17 @@ async def get_chat_info_cached(client: Client, channel_id: int) -> Optional[Any]
             return _chat_info_cache[channel_id][0]
         return None
 
-# ==================== 1. ADD CHANNEL (/addch, /addchat) ====================
+# ==================== 1. ADD CHANNEL (/addchnl) ====================
 
-@Bot.on_message((filters.command('addchat') | filters.command('addch')) & is_owner_or_admin)
+@Bot.on_message(filters.command(['addchnl', 'addch', 'addchat']) & is_owner_or_admin)
 async def set_channel(client: Bot, message: Message):
     if len(message.command) < 2:
         return await message.reply(
             "✦ <b>𝗨𝗦𝗔𝗚𝗘 𝗜𝗡𝗙𝗢𝗥𝗠𝗔𝗧𝗜𝗢𝗡</b>\n\n"
-            "◍ <b>Cᴏᴍᴍᴀɴᴅ</b> : <code>/addch &lt;channel_id&gt;</code>\n\n"
+            "◍ <b>Cᴏᴍᴍᴀɴᴅ</b> : <code>/addchnl &lt;channel_id&gt;</code>\n\n"
             "<blockquote>◍ <b>Exᴀᴍᴘʟᴇs</b> :\n"
-            "›› <code>/addch -1001234567890</code>\n"
-            "›› <code>/addch @username</code></blockquote>",
+            "›› <code>/addchnl -1001234567890</code>\n"
+            "›› <code>/addchnl @username</code></blockquote>",
             reply_markup=close_btn(),
             parse_mode=ParseMode.HTML
         )
@@ -289,7 +296,8 @@ async def set_channel(client: Bot, message: Message):
                 url=_get_chat_url(chat, channel_id)
             ),
             reply_markup=close_btn(),
-            parse_mode=ParseMode.HTML
+            parse_mode=ParseMode.HTML,
+            link_preview_options=NO_PREVIEW
         )
 
     # Step 3: Check Bot Membership & Admin Status
@@ -413,6 +421,15 @@ async def set_channel(client: Bot, message: Message):
     await save_encoded_link2(channel_id, base64_request)
     request_link = f"https://t.me/{client.username}?start=req_{base64_request}"
 
+    try:
+        await channels_collection.update_one(
+            {"channel_id": channel_id},
+            {"$set": {"title": chat.title, "chat_type": getattr(chat.type, "name", str(chat.type))}},
+            upsert=True
+        )
+    except Exception:
+        pass
+
     _chat_info_cache[channel_id] = (chat, time.time())
     title_link = _get_chat_url(chat, channel_id) or "https://t.me"
 
@@ -439,19 +456,19 @@ async def set_channel(client: Bot, message: Message):
         ]
     ])
 
-    return await message.reply(text, reply_markup=markup, parse_mode=ParseMode.HTML)
+    return await message.reply(text, reply_markup=markup, parse_mode=ParseMode.HTML, link_preview_options=NO_PREVIEW)
 
-# ==================== 2. REMOVE CHANNEL (/delch, /delchat) ====================
+# ==================== 2. REMOVE CHANNEL (/remchnl) ====================
 
-@Bot.on_message((filters.command('delchat') | filters.command('delch')) & is_owner_or_admin)
+@Bot.on_message(filters.command(['remchnl', 'remch', 'delchnl', 'delch', 'delchat']) & is_owner_or_admin)
 async def del_channel(client: Bot, message: Message):
     if len(message.command) < 2:
         return await message.reply(
             "✦ <b>𝗨𝗦𝗔𝗚𝗘 𝗜𝗡𝗙𝗢𝗥𝗠𝗔𝗧𝗜𝗢𝗡</b>\n\n"
-            "◍ <b>Cᴏᴍᴍᴀɴᴅ</b> : <code>/delch &lt;channel_id&gt;</code>\n\n"
+            "◍ <b>Cᴏᴍᴍᴀɴᴅ</b> : <code>/remchnl &lt;channel_id&gt;</code>\n\n"
             "<blockquote>◍ <b>Exᴀᴍᴘʟᴇs</b> :\n"
-            "›› <code>/delch -1001234567890</code>\n"
-            "›› <code>/delch @username</code></blockquote>",
+            "›› <code>/remchnl -1001234567890</code>\n"
+            "›› <code>/remchnl @username</code></blockquote>",
             reply_markup=close_btn(),
             parse_mode=ParseMode.HTML
         )
@@ -503,454 +520,239 @@ async def del_channel(client: Bot, message: Message):
             parse_mode=ParseMode.HTML
         )
 
-# ==================== 3. CHANNELS BUTTON PAGINATION (/ch_links) ====================
+# ==================== 3. STORED CHANNELS DIRECTORY (/storedlinks) ====================
 
-@Bot.on_message(filters.command('ch_links') & is_owner_or_admin)
-async def channel_post(client: Bot, message: Message):
-    status_msg = await message.reply("<b><i>Lᴏᴀᴅɪɴɢ ᴄʜᴀɴɴᴇʟs...</i></b>", parse_mode=ParseMode.HTML)
-    try:
-        channels = await get_channels()
-        if not channels:
-            await status_msg.delete()
-            return await message.reply(
-                "<blockquote>✦ <b>Nᴏ Cʜᴀɴɴᴇʟs Fᴏᴜɴᴅ</b>\n"
-                "◍ Nᴏ ᴄʜᴀɴɴᴇʟs ᴀʀᴇ ᴀᴠᴀɪʟᴀʙʟᴇ. Usᴇ <code>/addch &lt;id&gt;</code> ᴛᴏ ᴀᴅᴅ.</blockquote>",
-                reply_markup=close_btn(),
-                parse_mode=ParseMode.HTML
-            )
-        await send_channel_page(client, message, channels, page=0, status_msg=status_msg)
-    except Exception as e:
-        await status_msg.delete()
-        await message.reply(
-            f"<blockquote>✦ <b>Eʀʀᴏʀ:</b> <code>{_esc(e)}</code></blockquote>",
-            reply_markup=close_btn(),
-            parse_mode=ParseMode.HTML
-        )
+def get_letter_key(title: str) -> str:
+    """Returns 'A'-'Z' or '#' based on the first alphanumeric character of title."""
+    if not title:
+        return "#"
+    norm = unicodedata.normalize('NFKD', str(title).strip())
+    for ch in norm:
+        ascii_ch = ch.encode('ascii', 'ignore').decode('ascii')
+        if ascii_ch.isalpha():
+            return ascii_ch.upper()
+        if ascii_ch.isdigit():
+            return "#"
+    return "#"
 
-async def send_channel_page(client: Bot, message: Message, channels: list[int], page: int, status_msg: Optional[Message] = None, edit: bool = False):
-    if status_msg:
-        try:
-            await status_msg.delete()
-        except Exception:
-            pass
-
-    total_pages = max(1, (len(channels) + PAGE_SIZE - 1) // PAGE_SIZE)
-    page = max(0, min(page, total_pages - 1))
-    start_idx = page * PAGE_SIZE
-    end_idx = start_idx + PAGE_SIZE
-
-    chat_tasks = [get_chat_info_cached(client, cid) for cid in channels[start_idx:end_idx]]
-    chat_infos = await asyncio.gather(*chat_tasks, return_exceptions=True)
-
-    buttons = []
+def build_alphabet_keyboard() -> InlineKeyboardMarkup:
+    """Builds the 6-per-row A-Z + # alphabet directory grid."""
+    letters = [chr(c) for c in range(ord('A'), ord('Z') + 1)] + ['#']
+    keyboard = []
     row = []
-    for i, chat_info in enumerate(chat_infos):
-        channel_id = channels[start_idx + i]
-        title = chat_info.title if chat_info and not isinstance(chat_info, Exception) else f"Channel {channel_id}"
-
-        try:
-            base64_invite = await save_encoded_link(channel_id)
-            button_link = f"https://t.me/{client.username}?start={base64_invite}"
-            row.append(InlineKeyboardButton(f"📢 {title}", url=button_link))
-            if len(row) == 2:
-                buttons.append(row)
-                row = []
-        except Exception as e:
-            print(f"Error making link button for channel {channel_id}: {e}")
-
+    for l in letters:
+        row.append(InlineKeyboardButton(l, callback_data=f"stored_letter:{l}:0"))
+        if len(row) == 6:
+            keyboard.append(row)
+            row = []
     if row:
-        buttons.append(row)
+        keyboard.append(row)
+    keyboard.append([InlineKeyboardButton("Cʟᴏsᴇ", callback_data="close_str", style=ButtonStyle.DANGER)])
+    return InlineKeyboardMarkup(keyboard)
 
-    nav_row = []
-    if page > 0:
-        nav_row.append(InlineKeyboardButton("◀ Pʀᴇᴠ", callback_data=f"channelpage_{page-1}"))
-    nav_row.append(InlineKeyboardButton(f"{page+1}/{total_pages}", callback_data="noop"))
-    if page < total_pages - 1:
-        nav_row.append(InlineKeyboardButton("Nᴇxᴛ ▶", callback_data=f"channelpage_{page+1}"))
-
-    buttons.append(nav_row)
-    buttons.append([InlineKeyboardButton("• Cʟᴏsᴇ •", callback_data="close_str", style=ButtonStyle.DANGER)])
-
-    caption = (
-        f"<blockquote>✦ <b>Aᴄᴛɪᴠᴇ Cʜᴀɴɴᴇʟs [Nᴏʀᴍᴀʟ Lɪɴᴋs]</b>\n"
-        f"◍ Sᴇʟᴇᴄᴛ ᴀɴʏ ᴄʜᴀɴɴᴇʟ ʙᴇʟᴏᴡ ᴛᴏ ᴠɪᴇᴡ ɪᴛs ᴀᴄᴄᴇss ʟɪɴᴋ.</blockquote>"
-    )
-
-    markup = InlineKeyboardMarkup(buttons)
-    if edit:
-        try:
-            await message.edit_text(caption, reply_markup=markup, parse_mode=ParseMode.HTML)
-        except MessageNotModified:
-            pass
-    else:
-        await message.reply(caption, reply_markup=markup, parse_mode=ParseMode.HTML)
-
-@Bot.on_callback_query(filters.regex(r"^channelpage_(\d+)$"))
-async def paginate_channels(client: Bot, callback_query: CallbackQuery):
-    page = int(callback_query.data.split("_")[1])
-    channels = await get_channels()
-    await send_channel_page(client, callback_query.message, channels, page, edit=True)
-
-# ==================== 4. REQUEST LINK BUTTON PAGINATION (/reqlink) ====================
-
-@Bot.on_message(filters.command('reqlink') & is_owner_or_admin)
-async def req_post(client: Bot, message: Message):
-    status_msg = await message.reply("<b><i>Lᴏᴀᴅɪɴɢ ʀᴇǫᴜᴇsᴛ ʟɪɴᴋs...</i></b>", parse_mode=ParseMode.HTML)
-    try:
-        channels = await get_channels()
-        if not channels:
-            await status_msg.delete()
-            return await message.reply(
-                "<blockquote>✦ <b>Nᴏ Cʜᴀɴɴᴇʟs Fᴏᴜɴᴅ</b>\n"
-                "◍ Nᴏ ᴄʜᴀɴɴᴇʟs ᴀʀᴇ ᴀᴠᴀɪʟᴀʙʟᴇ. Usᴇ <code>/addch &lt;id&gt;</code> ᴛᴏ ᴀᴅᴅ.</blockquote>",
-                reply_markup=close_btn(),
-                parse_mode=ParseMode.HTML
-            )
-        await send_request_page(client, message, channels, page=0, status_msg=status_msg)
-    except Exception as e:
-        await status_msg.delete()
-        await message.reply(
-            f"<blockquote>✦ <b>Eʀʀᴏʀ:</b> <code>{_esc(e)}</code></blockquote>",
-            reply_markup=close_btn(),
-            parse_mode=ParseMode.HTML
-        )
-
-async def send_request_page(client: Bot, message: Message, channels: list[int], page: int, status_msg: Optional[Message] = None, edit: bool = False):
-    if status_msg:
-        try:
-            await status_msg.delete()
-        except Exception:
-            pass
-
-    total_pages = max(1, (len(channels) + PAGE_SIZE - 1) // PAGE_SIZE)
-    page = max(0, min(page, total_pages - 1))
-    start_idx = page * PAGE_SIZE
-    end_idx = start_idx + PAGE_SIZE
-
-    chat_tasks = [get_chat_info_cached(client, cid) for cid in channels[start_idx:end_idx]]
-    chat_infos = await asyncio.gather(*chat_tasks, return_exceptions=True)
-
-    buttons = []
-    row = []
-    for i, chat_info in enumerate(chat_infos):
-        channel_id = channels[start_idx + i]
-        title = chat_info.title if chat_info and not isinstance(chat_info, Exception) else f"Channel {channel_id}"
-
-        try:
-            base64_request = encode(str(channel_id))
-            await save_encoded_link2(channel_id, base64_request)
-            button_link = f"https://t.me/{client.username}?start=req_{base64_request}"
-            row.append(InlineKeyboardButton(f"🔒 {title}", url=button_link))
-            if len(row) == 2:
-                buttons.append(row)
-                row = []
-        except Exception as e:
-            print(f"Error generating request link button for {channel_id}: {e}")
-
-    if row:
-        buttons.append(row)
-
-    nav_row = []
-    if page > 0:
-        nav_row.append(InlineKeyboardButton("◀ Pʀᴇᴠ", callback_data=f"reqpage_{page-1}"))
-    nav_row.append(InlineKeyboardButton(f"{page+1}/{total_pages}", callback_data="noop"))
-    if page < total_pages - 1:
-        nav_row.append(InlineKeyboardButton("Nᴇxᴛ ▶", callback_data=f"reqpage_{page+1}"))
-
-    buttons.append(nav_row)
-    buttons.append([InlineKeyboardButton("• Cʟᴏsᴇ •", callback_data="close_str", style=ButtonStyle.DANGER)])
-
-    caption = (
-        f"<blockquote>✦ <b>Aᴄᴛɪᴠᴇ Cʜᴀɴɴᴇʟs [Rᴇǫᴜᴇsᴛ Lɪɴᴋs]</b>\n"
-        f"◍ Sᴇʟᴇᴄᴛ ᴀɴʏ ᴄʜᴀɴɴᴇʟ ʙᴇʟᴏᴡ ᴛᴏ ʀᴇǫᴜᴇsᴛ ᴊᴏɪɴ ᴀᴄᴄᴇss.</blockquote>"
-    )
-
-    markup = InlineKeyboardMarkup(buttons)
-    if edit:
-        try:
-            await message.edit_text(caption, reply_markup=markup, parse_mode=ParseMode.HTML)
-        except MessageNotModified:
-            pass
-    else:
-        await message.reply(caption, reply_markup=markup, parse_mode=ParseMode.HTML)
-
-@Bot.on_callback_query(filters.regex(r"^reqpage_(\d+)$"))
-async def paginate_requests(client: Bot, callback_query: CallbackQuery):
-    page = int(callback_query.data.split("_")[1])
-    channels = await get_channels()
-    await send_request_page(client, callback_query.message, channels, page, edit=True)
-
-# ==================== 5. TEXT LINKS OVERVIEW (/links) ====================
-
-@Bot.on_message(filters.command('links') & is_owner_or_admin)
-async def show_links(client: Bot, message: Message):
-    status_msg = await message.reply("<b><i>Fᴇᴛᴄʜɪɴɢ ʟɪɴᴋs...</i></b>", parse_mode=ParseMode.HTML)
-    try:
-        channels = await get_channels()
-        if not channels:
-            await status_msg.delete()
-            return await message.reply(
-                "<blockquote>✦ <b>Nᴏ Cʜᴀɴɴᴇʟs Fᴏᴜɴᴅ</b>\n"
-                "◍ Nᴏ ᴄʜᴀɴɴᴇʟs ᴀʀᴇ ᴀᴠᴀɪʟᴀʙʟᴇ. Usᴇ <code>/addch &lt;id&gt;</code> ᴛᴏ ᴀᴅᴅ.</blockquote>",
-                reply_markup=close_btn(),
-                parse_mode=ParseMode.HTML
-            )
-        await send_links_page(client, message, channels, page=0, status_msg=status_msg)
-    except Exception as e:
-        await status_msg.delete()
-        await message.reply(
-            f"<blockquote>✦ <b>Eʀʀᴏʀ:</b> <code>{_esc(e)}</code></blockquote>",
-            reply_markup=close_btn(),
-            parse_mode=ParseMode.HTML
-        )
-
-async def send_links_page(client: Bot, message: Message, channels: list[int], page: int, status_msg: Optional[Message] = None, edit: bool = False):
-    if status_msg:
-        try:
-            await status_msg.delete()
-        except Exception:
-            pass
-
-    total_pages = max(1, (len(channels) + PAGE_SIZE - 1) // PAGE_SIZE)
-    page = max(0, min(page, total_pages - 1))
-    start_idx = page * PAGE_SIZE
-    end_idx = start_idx + PAGE_SIZE
-
-    tasks = []
-    for cid in channels[start_idx:end_idx]:
-        tasks.append(asyncio.gather(
-            get_chat_info_cached(client, cid),
-            save_encoded_link(cid),
-            asyncio.create_task(asyncio.to_thread(encode, str(cid))),
-            return_exceptions=True
-        ))
-
-    results = await asyncio.gather(*tasks, return_exceptions=True)
-
-    links_text = "<blockquote>✦ <b>Aʟʟ Cʜᴀɴɴᴇʟ Lɪɴᴋs Oᴠᴇʀᴠɪᴇᴡ</b></blockquote>\n\n"
-    for i, result in enumerate(results):
-        idx = start_idx + i + 1
-        cid = channels[start_idx + i]
-
-        if isinstance(result, Exception) or not result or any(isinstance(r, Exception) for r in result):
-            links_text += f"<b>{idx}. Cʜᴀɴɴᴇʟ <code>{cid}</code></b> (Eʀʀᴏʀ)\n\n"
+async def get_all_stored_channels(client: Bot) -> list[dict]:
+    """Returns all active channels with up-to-date titles, caching titles to DB."""
+    docs = await channels_collection.find({"status": "active"}).to_list(None)
+    result = []
+    need_save = []
+    for doc in docs:
+        cid = doc.get("channel_id")
+        if not cid:
             continue
+        title = doc.get("title")
+        if not title:
+            chat = await get_chat_info_cached(client, cid)
+            if chat and hasattr(chat, "title"):
+                title = chat.title
+                need_save.append((cid, title, getattr(chat, "type", None)))
+            else:
+                title = f"Channel {cid}"
+        doc["title"] = title
+        result.append(doc)
 
-        try:
-            chat_info, base64_invite, base64_request = result
-            title = _esc(chat_info.title) if chat_info and not isinstance(chat_info, Exception) else f"Channel {cid}"
+    if need_save:
+        async def _save():
+            for c_id, t, ctype in need_save:
+                up = {"title": t}
+                if ctype:
+                    up["chat_type"] = getattr(ctype, "name", str(ctype))
+                await channels_collection.update_one({"channel_id": c_id}, {"$set": up})
+        asyncio.create_task(_save())
 
-            await save_encoded_link2(cid, base64_request)
-            normal_link = f"https://t.me/{client.username}?start={base64_invite}"
-            request_link = f"https://t.me/{client.username}?start=req_{base64_request}"
+    return result
 
-            links_text += (
-                f"<b>{idx}. {title}</b>\n"
-                f"├ <b>ɪᴅ:</b> <code>{cid}</code>\n"
-                f"├ <b>ɴᴏʀᴍᴀʟ:</b> <code>{normal_link}</code>\n"
-                f"└ <b>ʀᴇǫᴜᴇsᴛ:</b> <code>{request_link}</code>\n\n"
-            )
-        except Exception as e:
-            links_text += f"<b>{idx}. Cʜᴀɴɴᴇʟ <code>{cid}</code></b> (Eʀʀᴏʀ: {_esc(e)})\n\n"
+STORED_LINKS_PIC = "https://iili.io/njyN96v.jpg"
 
-    nav_row = []
-    if page > 0:
-        nav_row.append(InlineKeyboardButton("◀ Pʀᴇᴠ", callback_data=f"linkspage_{page-1}"))
-    nav_row.append(InlineKeyboardButton(f"{page+1}/{total_pages}", callback_data="noop"))
-    if page < total_pages - 1:
-        nav_row.append(InlineKeyboardButton("Nᴇxᴛ ▶", callback_data=f"linkspage_{page+1}"))
-
-    buttons = []
-    if nav_row:
-        buttons.append(nav_row)
-    buttons.append([InlineKeyboardButton("• Cʟᴏsᴇ •", callback_data="close_str", style=ButtonStyle.DANGER)])
-
-    markup = InlineKeyboardMarkup(buttons)
-    if edit:
-        try:
-            await message.edit_text(links_text, reply_markup=markup, parse_mode=ParseMode.HTML)
-        except MessageNotModified:
-            pass
-    else:
-        await message.reply(links_text, reply_markup=markup, parse_mode=ParseMode.HTML)
-
-@Bot.on_callback_query(filters.regex(r"^linkspage_(\d+)$"))
-async def paginate_links(client: Bot, callback_query: CallbackQuery):
-    page = int(callback_query.data.split("_")[1])
-    channels = await get_channels()
-    await send_links_page(client, callback_query.message, channels, page, edit=True)
-
-# ==================== 6. BULK LINK GENERATION (/bulklink) ====================
-
-@Bot.on_message(filters.command('bulklink') & is_owner_or_admin)
-async def bulk_link(client: Bot, message: Message):
-    if len(message.command) < 2:
-        return await message.reply(
-            "✦ <b>𝗨𝗦𝗔𝗚𝗘 𝗜𝗡𝗙𝗢𝗥𝗠𝗔𝗧𝗜𝗢𝗡</b>\n\n"
-            "◍ <b>Cᴏᴍᴍᴀɴᴅ</b> : <code>/bulklink &lt;id1&gt; &lt;id2&gt; ...</code>\n\n"
-            "<blockquote>◍ <b>Exᴀᴍᴘʟᴇs</b> :\n"
-            "›› <code>/bulklink -1001234567890 -1009876543210</code>\n"
-            "›› <code>/bulklink -1001234567890</code></blockquote>",
-            reply_markup=close_btn(),
-            parse_mode=ParseMode.HTML
-        )
-
-    ids = message.command[1:]
-    reply_text = "<blockquote>✦ <b>Bᴜʟᴋ Lɪɴᴋ Gᴇɴᴇʀᴀᴛɪᴏɴ Rᴇsᴜʟᴛ</b></blockquote>\n\n"
-
-    for idx, id_str in enumerate(ids, start=1):
-        try:
-            channel_id = int(id_str)
-            chat = await get_chat_info_cached(client, channel_id)
-            title = _esc(chat.title) if chat else f"Channel {channel_id}"
-
-            base64_invite = await save_encoded_link(channel_id)
-            normal_link = f"https://t.me/{client.username}?start={base64_invite}"
-
-            base64_request = encode(str(channel_id))
-            await save_encoded_link2(channel_id, base64_request)
-            request_link = f"https://t.me/{client.username}?start=req_{base64_request}"
-
-            reply_text += (
-                f"<b>{idx}. {title}</b>\n"
-                f"├ <b>ɪᴅ:</b> <code>{channel_id}</code>\n"
-                f"├ <b>ɴᴏʀᴍᴀʟ:</b> <code>{normal_link}</code>\n"
-                f"└ <b>ʀᴇǫᴜᴇsᴛ:</b> <code>{request_link}</code>\n\n"
-            )
-        except Exception as e:
-            reply_text += f"<b>{idx}. Cʜᴀɴɴᴇʟ <code>{_esc(id_str)}</code></b> (Eʀʀᴏʀ: {_esc(e)})\n\n"
-
-    await message.reply(reply_text, reply_markup=close_btn(), parse_mode=ParseMode.HTML)
-
-# ==================== 7. GENLINK CUSTOM DESTINATION (/genlink) ====================
-
-@Bot.on_message(filters.command('genlink') & filters.private & is_owner_or_admin)
-async def generate_link_command(client: Bot, message: Message):
-    if len(message.command) < 2:
-        return await message.reply(
-            "✦ <b>𝗨𝗦𝗔𝗚𝗘 𝗜𝗡𝗙𝗢𝗥𝗠𝗔𝗧𝗜𝗢𝗡</b>\n\n"
-            "◍ <b>Cᴏᴍᴍᴀɴᴅ</b> : <code>/genlink &lt;destination_url&gt;</code>\n\n"
-            "<blockquote>◍ <b>Exᴀᴍᴘʟᴇs</b> :\n"
-            "›› <code>/genlink https://t.me/ShadowedTomb</code>\n"
-            "›› <code>/genlink https://example.com/file</code></blockquote>",
-            reply_markup=close_btn(),
-            parse_mode=ParseMode.HTML
-        )
-
-    link = message.command[1].strip()
+async def edit_panel_message(message: Message, text: str, reply_markup: InlineKeyboardMarkup):
+    """Edits caption if message has photo, else edits text, suppressing MessageNotModified."""
     try:
-        sent_msg = await client.send_message(DATABASE_CHANNEL, f"#LINK\n{link}")
-        link_id = sent_msg.id
-
-        base64_invite = await save_encoded_link(link_id)
-        base64_request = encode(str(link_id))
-        await save_encoded_link2(link_id, base64_request)
-
-        await channels_collection.update_one(
-            {"channel_id": link_id},
-            {"$set": {"original_link": link, "status": "active"}},
-            upsert=True
-        )
-
-        normal_link = f"https://t.me/{client.username}?start={base64_invite}"
-        request_link = f"https://t.me/{client.username}?start=req_{base64_request}"
-
-        reply_text = (
-            f"<blockquote>✦ <b>Cᴜsᴛᴏᴍ Lɪɴᴋ Eɴᴄᴏᴅᴇᴅ Sᴜᴄᴄᴇssғᴜʟʟʏ</b>\n\n"
-            f"◍ <b>ɪᴅ:</b> <code>{link_id}</code>\n"
-            f"◍ <b>ᴛᴀʀɢᴇᴛ:</b> <code>{_esc(link)}</code></blockquote>\n\n"
-            f"<b>🔗 Nᴏʀᴍᴀʟ Lɪɴᴋ:</b>\n<code>{normal_link}</code>\n\n"
-            f"<b>🔗 Rᴇǫᴜᴇsᴛ Lɪɴᴋ:</b>\n<code>{request_link}</code>"
-        )
-        await message.reply(reply_text, reply_markup=close_btn(), parse_mode=ParseMode.HTML)
-    except Exception as e:
-        await message.reply(
-            f"<blockquote>✦ <b>Eʀʀᴏʀ sᴛᴏʀɪɴɢ ʟɪɴᴋ:</b> <code>{_esc(e)}</code></blockquote>",
-            reply_markup=close_btn(),
-            parse_mode=ParseMode.HTML
-        )
-
-# ==================== 8. CONNECTED CHANNELS LIST (/channels) ====================
-
-@Bot.on_message(filters.command('channels') & is_owner_or_admin)
-async def show_channel_ids(client: Bot, message: Message):
-    status_msg = await message.reply("<b><i>Fᴇᴛᴄʜɪɴɢ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴄʜᴀɴɴᴇʟs...</i></b>", parse_mode=ParseMode.HTML)
-    try:
-        channels = await get_channels()
-        if not channels:
-            await status_msg.delete()
-            return await message.reply(
-                "<blockquote>✦ <b>Nᴏ Cʜᴀɴɴᴇʟs Fᴏᴜɴᴅ</b>\n"
-                "◍ Nᴏ ᴄʜᴀɴɴᴇʟs ᴀʀᴇ ᴀᴠᴀɪʟᴀʙʟᴇ. Usᴇ <code>/addch &lt;id&gt;</code> ᴛᴏ ᴀᴅᴅ.</blockquote>",
-                reply_markup=close_btn(),
+        if message.photo:
+            await message.edit_caption(
+                caption=text,
+                reply_markup=reply_markup,
                 parse_mode=ParseMode.HTML
             )
-        await send_channel_ids_page(client, message, channels, page=0, status_msg=status_msg)
+        else:
+            await message.edit_text(
+                text=text,
+                reply_markup=reply_markup,
+                parse_mode=ParseMode.HTML,
+                link_preview_options=NO_PREVIEW
+            )
+    except MessageNotModified:
+        pass
     except Exception as e:
-        await status_msg.delete()
-        await message.reply(
-            f"<blockquote>✦ <b>Eʀʀᴏʀ:</b> <code>{_esc(e)}</code></blockquote>",
-            reply_markup=close_btn(),
+        logger.error(f"[storedlinks] edit_panel_message failed: {e}")
+
+@Bot.on_message(filters.command('storedlinks') & is_owner_or_admin)
+async def stored_links_command(client: Bot, message: Message):
+    total_channels = await channels_collection.count_documents({"status": "active"})
+    caption = (
+        "✦ <b>𝗦𝗧𝗢𝗥𝗘𝗗 𝗖𝗛𝗔𝗡𝗡𝗘𝗟𝗦 𝗗𝗜𝗥𝗘𝗖𝗧𝗢𝗥𝗬</b>\n\n"
+        f"<blockquote>◍ <b>ᴛᴏᴛᴀʟ ᴄʜᴀɴɴᴇʟs</b> : {total_channels}</blockquote>\n"
+        "<blockquote>≡ Sᴇʟᴇᴄᴛ ᴀ ʟᴇᴛᴛᴇʀ ʙᴇʟᴏᴡ ᴛᴏ ʙʀᴏᴡsᴇ sᴛᴏʀᴇᴅ ᴄʜᴀɴɴᴇʟs.</blockquote>"
+    )
+    keyboard = build_alphabet_keyboard()
+    try:
+        await message.reply_photo(
+            photo=STORED_LINKS_PIC,
+            caption=caption,
+            reply_markup=keyboard,
             parse_mode=ParseMode.HTML
         )
+    except Exception as e:
+        logger.warning(f"[storedlinks] reply_photo failed ({e}), falling back to text")
+        await message.reply(
+            caption,
+            reply_markup=keyboard,
+            parse_mode=ParseMode.HTML,
+            link_preview_options=NO_PREVIEW
+        )
 
-async def send_channel_ids_page(client: Bot, message: Message, channels: list[int], page: int, status_msg: Optional[Message] = None, edit: bool = False):
-    if status_msg:
-        try:
-            await status_msg.delete()
-        except Exception:
-            pass
+@Bot.on_callback_query(filters.regex(r"^stored_alpha$"))
+async def back_to_alphabet(client: Bot, callback_query: CallbackQuery):
+    total_channels = await channels_collection.count_documents({"status": "active"})
+    caption = (
+        "✦ <b>𝗦𝗧𝗢𝗥𝗘𝗗 𝗖𝗛𝗔𝗡𝗡𝗘𝗟𝗦 𝗗𝗜𝗥𝗘𝗖𝗧𝗢𝗥𝗬</b>\n\n"
+        f"<blockquote>◍ <b>ᴛᴏᴛᴀʟ ᴄʜᴀɴɴᴇʟs</b> : {total_channels}</blockquote>\n"
+        "<blockquote>≡ Sᴇʟᴇᴄᴛ ᴀ ʟᴇᴛᴛᴇʀ ʙᴇʟᴏᴡ ᴛᴏ ʙʀᴏᴡsᴇ sᴛᴏʀᴇᴅ ᴄʜᴀɴɴᴇʟs.</blockquote>"
+    )
+    await edit_panel_message(callback_query.message, caption, build_alphabet_keyboard())
+    await callback_query.answer()
 
-    PAGE_SIZE_CH = 8
-    total_pages = max(1, (len(channels) + PAGE_SIZE_CH - 1) // PAGE_SIZE_CH)
+@Bot.on_callback_query(filters.regex(r"^stored_letter:([^:]+):(\d+)$"))
+async def show_letter_channels(client: Bot, callback_query: CallbackQuery):
+    letter = callback_query.matches[0].group(1)
+    page = int(callback_query.matches[0].group(2))
+
+    all_channels = await get_all_stored_channels(client)
+    matching = [c for c in all_channels if get_letter_key(c.get("title", "")) == letter]
+    matching.sort(key=lambda x: unicodedata.normalize('NFKD', str(x.get("title", ""))).lower())
+
+    total_all = len(all_channels)
+    total_cat = len(matching)
+
+    if not matching:
+        text = (
+            f"✦ <b>𝗦𝗧𝗢𝗥𝗘𝗗 𝗖𝗛𝗔𝗡𝗡𝗘𝗟𝗦 — [{letter}]</b>\n\n"
+            f"<blockquote>◍ <b>ᴛᴏᴛᴀʟ ᴄʜᴀɴɴᴇʟs</b> : {total_all}\n"
+            f"◍ <b>ᴛᴏᴛᴀʟ ɪɴ</b> [{letter}] : 0</blockquote>\n"
+            f"<blockquote>≡ Nᴏ ᴄʜᴀɴɴᴇʟs ғᴏᴜɴᴅ sᴛᴀʀᴛɪɴɢ ᴡɪᴛʜ <b>{letter}</b>.</blockquote>"
+        )
+        markup = InlineKeyboardMarkup([
+            [InlineKeyboardButton("Bᴀᴄᴋ", callback_data="stored_alpha", style=ButtonStyle.PRIMARY)]
+        ])
+        await edit_panel_message(callback_query.message, text, markup)
+        return await callback_query.answer()
+
+    total_pages = max(1, (len(matching) + PAGE_SIZE - 1) // PAGE_SIZE)
     page = max(0, min(page, total_pages - 1))
-    start_idx = page * PAGE_SIZE_CH
-    end_idx = start_idx + PAGE_SIZE_CH
+    start_idx = page * PAGE_SIZE
+    end_idx = start_idx + PAGE_SIZE
+    page_items = matching[start_idx:end_idx]
 
-    chat_tasks = [get_chat_info_cached(client, cid) for cid in channels[start_idx:end_idx]]
-    chat_infos = await asyncio.gather(*chat_tasks, return_exceptions=True)
+    buttons = []
+    for item in page_items:
+        cid = item["channel_id"]
+        title = item.get("title", f"Channel {cid}")
+        buttons.append([
+            InlineKeyboardButton(str(title), callback_data=f"stored_ch:{cid}:{letter}:{page}")
+        ])
+
+    if total_pages > 1:
+        prev_page = page - 1 if page > 0 else total_pages - 1
+        next_page = page + 1 if page < total_pages - 1 else 0
+        buttons.append([
+            InlineKeyboardButton("‹‹", callback_data=f"stored_letter:{letter}:{prev_page}", style=ButtonStyle.PRIMARY),
+            InlineKeyboardButton(f"{page+1}/{total_pages}", callback_data="noop"),
+            InlineKeyboardButton("››", callback_data=f"stored_letter:{letter}:{next_page}", style=ButtonStyle.PRIMARY)
+        ])
+
+    buttons.append([
+        InlineKeyboardButton("Bᴀᴄᴋ", callback_data="stored_alpha", style=ButtonStyle.PRIMARY)
+    ])
 
     text = (
-        f"<blockquote>✦ <b>Cᴏɴɴᴇᴄᴛᴇᴅ Cʜᴀɴɴᴇʟs Rᴇɢɪsᴛʀʏ</b>\n"
-        f"◍ Tᴏᴛᴀʟ Cʜᴀɴɴᴇʟs: <b>{len(channels)}</b></blockquote>\n\n"
+        f"✦ <b>𝗦𝗧𝗢𝗥𝗘𝗗 𝗖𝗛𝗔𝗡𝗡𝗘𝗟𝗦 — [{letter}]</b>\n\n"
+        f"<blockquote>◍ <b>ᴛᴏᴛᴀʟ ᴄʜᴀɴɴᴇʟs</b> : {total_all}\n"
+        f"◍ <b>ᴛᴏᴛᴀʟ ɪɴ</b> [{letter}] : {total_cat}</blockquote>\n"
+        "<blockquote>≡ Sᴇʟᴇᴄᴛ ᴀ ᴄʜᴀɴɴᴇʟ ʙᴇʟᴏᴡ ᴛᴏ ᴠɪᴇᴡ ɪᴛs ɪɴғᴏʀᴍᴀᴛɪᴏɴ ᴀɴᴅ ʟɪɴᴋs.</blockquote>"
     )
 
-    for i, chat_info in enumerate(chat_infos):
-        idx = start_idx + i + 1
-        cid = channels[start_idx + i]
+    await edit_panel_message(callback_query.message, text, InlineKeyboardMarkup(buttons))
+    await callback_query.answer()
 
-        if isinstance(chat_info, Exception) or chat_info is None:
-            text += f"<b>{idx}. Cʜᴀɴɴᴇʟ <code>{cid}</code></b> (Eʀʀᴏʀ)\n"
-            continue
+@Bot.on_callback_query(filters.regex(r"^stored_ch:(-?\d+):([^:]+):(\d+)$"))
+async def show_channel_details(client: Bot, callback_query: CallbackQuery):
+    cid = int(callback_query.matches[0].group(1))
+    letter = callback_query.matches[0].group(2)
+    page = int(callback_query.matches[0].group(3))
 
-        text += f"<b>{idx}. {_esc(chat_info.title)}</b>\n   └ <code>{cid}</code>\n"
+    channel_doc = await channels_collection.find_one({"channel_id": cid, "status": "active"})
+    chat = await get_chat_info_cached(client, cid)
 
-    nav_row = []
-    if page > 0:
-        nav_row.append(InlineKeyboardButton("◀ Pʀᴇᴠ", callback_data=f"channelids_{page-1}"))
-    nav_row.append(InlineKeyboardButton(f"{page+1}/{total_pages}", callback_data="noop"))
-    if page < total_pages - 1:
-        nav_row.append(InlineKeyboardButton("Nᴇxᴛ ▶", callback_data=f"channelids_{page+1}"))
+    title = chat.title if chat and hasattr(chat, "title") else (channel_doc.get("title") if channel_doc else f"Channel {cid}")
+    chat_type_str = chat.type.name if chat and hasattr(chat, "type") else (channel_doc.get("chat_type", "CHANNEL") if channel_doc else "CHANNEL")
+    title_link = _get_chat_url(chat, cid) or "https://t.me"
 
-    buttons = []
-    if nav_row:
-        buttons.append(nav_row)
-    buttons.append([InlineKeyboardButton("• Cʟᴏsᴇ •", callback_data="close_str", style=ButtonStyle.DANGER)])
+    base64_invite = channel_doc.get("encoded_link") if channel_doc else None
+    if not base64_invite:
+        base64_invite = await save_encoded_link(cid)
+    normal_link = f"https://t.me/{client.username}?start={base64_invite}"
 
-    markup = InlineKeyboardMarkup(buttons)
-    if edit:
-        try:
-            await message.edit_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
-        except MessageNotModified:
-            pass
-    else:
-        await message.reply(text, reply_markup=markup, parse_mode=ParseMode.HTML)
+    base64_request = channel_doc.get("req_encoded_link") if channel_doc else None
+    if not base64_request:
+        base64_request = encode(str(cid))
+        await save_encoded_link2(cid, base64_request)
+    request_link = f"https://t.me/{client.username}?start=req_{base64_request}"
 
-@Bot.on_callback_query(filters.regex(r"^channelids_(\d+)$"))
-async def paginate_channel_ids(client: Bot, callback_query: CallbackQuery):
-    page = int(callback_query.data.split("_")[1])
-    channels = await get_channels()
-    await send_channel_ids_page(client, callback_query.message, channels, page, edit=True)
+    text = (
+        "✦ <b>𝗖𝗛𝗔𝗡𝗡𝗘𝗟 𝗗𝗘𝗧𝗔𝗜𝗟𝗦</b>\n\n"
+        f"<blockquote>◍ <b>ᴛɪᴛʟᴇ</b> : <a href='{title_link}'>{_esc(title)}</a>\n"
+        f"◍ <b>ɪᴅ</b> : <code>{cid}</code>\n"
+        f"◍ <b>ᴛʏᴘᴇ</b> : {chat_type_str}</blockquote>\n\n"
+        "≡ <b>Nᴏʀᴍᴀʟ Lɪɴᴋ :</b>\n"
+        f"<blockquote>{normal_link}</blockquote>\n\n"
+        "≡ <b>Rᴇǫᴜᴇsᴛ Lɪɴᴋ :</b>\n"
+        f"<blockquote>{request_link}</blockquote>"
+    )
+
+    markup = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("Nᴏʀᴍᴀʟ Lɪɴᴋ", copy_text=CopyTextButton(text=normal_link))
+        ],
+        [
+            InlineKeyboardButton("Rᴇǫᴜᴇsᴛ Lɪɴᴋ", copy_text=CopyTextButton(text=request_link))
+        ],
+        [
+            InlineKeyboardButton("Bᴀᴄᴋ", callback_data=f"stored_letter:{letter}:{page}", style=ButtonStyle.PRIMARY)
+        ]
+    ])
+
+    await edit_panel_message(callback_query.message, text, markup)
+    await callback_query.answer()
+
+
 
 @Bot.on_callback_query(filters.regex(r"^noop$"))
 async def handle_noop(client: Bot, callback_query: CallbackQuery):
