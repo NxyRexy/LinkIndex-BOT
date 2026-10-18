@@ -42,7 +42,10 @@ from database.database import (
     remove_cgc_group,
     get_all_cgc_groups,
     is_cgc_group,
-    total_cgc_groups_count
+    total_cgc_groups_count,
+    get_all_categories,
+    get_category,
+    set_post_category
 )
 
 logger = logging.getLogger(__name__)
@@ -254,14 +257,20 @@ def get_home_keyboard() -> InlineKeyboardMarkup:
     ])
 
 
-def build_post_settings_keyboard(post_id: str, is_on: bool, is_indexed: bool = False) -> InlineKeyboardMarkup:
+def build_post_settings_keyboard(
+    post_id: str, is_on: bool, is_indexed: bool = False, category_name: Optional[str] = None
+) -> InlineKeyboardMarkup:
     status_text = "ᴏɴ" if is_on else "ᴏғғ"
     status_style = ButtonStyle.PRIMARY if is_on else ButtonStyle.DANGER
     index_btn_text = "ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴛᴏ ɪɴᴅᴇx" if is_indexed else "ᴄᴏɴɴᴇᴄᴛ ᴛᴏ ɪɴᴅᴇx"
+    cat_btn_text = f"ᴄᴀᴛᴇɢᴏʀʏ : {category_name}" if category_name else "ᴄᴀᴛᴇɢᴏʀʏ"
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("ᴀᴜᴛᴏ ʀᴇᴘʟʏ", callback_data=f"mp_ar_menu:{post_id}"),
             InlineKeyboardButton(status_text, callback_data=f"mp_toggle_ar:{post_id}", style=status_style)
+        ],
+        [
+            InlineKeyboardButton(cat_btn_text, callback_data=f"mp_cat_menu:{post_id}")
         ],
         [
             InlineKeyboardButton(index_btn_text, callback_data=f"mp_idx_menu:{post_id}")
@@ -279,8 +288,11 @@ async def render_post_settings(client: Bot, target_msg: Message, post: dict, is_
     is_on = post.get("auto_reply", False)
     status_text = "ᴏɴ" if is_on else "ᴏғғ"
 
-    is_indexed = post.get("indexed", False)
-    idx_title = post.get("index_title")
+    category_name = post.get("category")
+    category_status = category_name if category_name else "ɴᴏɴᴇ"
+
+    is_indexed = post.get("indexed", False) or bool(category_name)
+    idx_title = post.get("index_title") or (post.get("name") if category_name else None)
     index_status = idx_title if (is_indexed and idx_title) else "ɴᴏᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ"
 
     text = (
@@ -290,10 +302,13 @@ async def render_post_settings(client: Bot, target_msg: Message, post: dict, is_
         f"◍ <b>ᴍᴇᴅɪᴀ</b> : <code>{'ᴄᴏɴғɪɢᴜʀᴇᴅ' if post.get('pic') else 'ɴᴏɴᴇ'}</code>\n"
         f"◍ <b>ᴛᴇxᴛ</b> : <code>{'ᴄᴏɴғɪɢᴜʀᴇᴅ' if post.get('text') else 'ɴᴏɴᴇ'}</code>\n"
         f"◍ <b>ʙᴜᴛᴛᴏɴs</b> : <code>{'ᴄᴏɴғɪɢᴜʀᴇᴅ' if post.get('buttons') else 'ɴᴏɴᴇ'}</code>\n"
+        f"◍ <b>ᴄᴀᴛᴇɢᴏʀʏ</b> : <code>{category_status}</code>\n"
         f"◍ <b>ɪɴᴅᴇx</b> : <code>{index_status}</code></blockquote>\n"
         "<blockquote>≡ ᴄʟɪᴄᴋ <b>ᴀᴜᴛᴏ ʀᴇᴘʟʏ</b> ᴛᴏ ᴄᴏɴғɪɢᴜʀᴇ ᴄᴏɴᴛᴇɴᴛ, ᴏʀ ᴛᴏɢɢʟᴇ <b>ᴏɴ/ᴏғғ</b>.</blockquote>"
     )
-    markup = build_post_settings_keyboard(post_id, is_on, is_indexed=is_indexed)
+    markup = build_post_settings_keyboard(
+        post_id, is_on, is_indexed=is_indexed, category_name=category_name
+    )
 
     if is_edit:
         await safe_edit_panel(target_msg, text, markup)
@@ -354,6 +369,121 @@ async def render_index_connect_menu(client: Bot, target_msg: Message, post: dict
     await safe_edit_panel(target_msg, caption, markup)
 
 
+async def render_category_select_menu(client: Bot, target_msg: Message, post: dict, page: int = 0):
+    post_id = post["_id"]
+    name = post["name"]
+    curr_cat = post.get("category")
+    cats = await get_all_categories()
+
+    if not cats:
+        caption = (
+            f"✦ <b>𝗦𝗘𝗟𝗘𝗖𝗧 𝗖𝗔𝗧𝗘𝗚𝗢𝗥𝗬 — [{name}]</b>\n\n"
+            "<blockquote>◍ ɴᴏ ᴄᴀᴛᴇɢᴏʀɪᴇs ᴄʀᴇᴀᴛᴇᴅ ʏᴇᴛ!</blockquote>\n"
+            "<blockquote>≡ ᴜsᴇ <code>/indexcategory &lt;name&gt;</code> ᴛᴏ ᴄʀᴇᴀᴛᴇ ᴀ ᴄᴀᴛᴇɢᴏʀʏ ғɪʀsᴛ.</blockquote>"
+        )
+        markup = InlineKeyboardMarkup([
+            [InlineKeyboardButton("ʙᴀᴄᴋ", callback_data=f"mp_view:{post_id}", style=ButtonStyle.PRIMARY)]
+        ])
+        return await safe_edit_panel(target_msg, caption, markup)
+
+    total_cats = len(cats)
+    total_pages = max(1, (total_cats + 6 - 1) // 6)
+    page = max(0, min(page, total_pages - 1))
+    start_idx = page * 6
+    page_items = cats[start_idx:start_idx + 6]
+
+    caption = (
+        f"✦ <b>𝗦𝗘𝗟𝗘𝗖𝗧 𝗖𝗔𝗧𝗘𝗚𝗢𝗥𝗬 — [{name}]</b>\n\n"
+        f"<blockquote>◍ <b>ᴄᴜʀʀᴇɴᴛ ᴄᴀᴛᴇɢᴏʀʏ</b> : <code>{curr_cat or 'ɴᴏɴᴇ'}</code>\n"
+        f"◍ <b>ᴛᴏᴛᴀʟ ᴄᴀᴛᴇɢᴏʀɪᴇs</b> : {total_cats}</blockquote>\n"
+        "<blockquote>≡ sᴇʟᴇᴄᴛ ᴀ ᴄᴀᴛᴇɢᴏʀʏ ʙᴇʟᴏᴡ ᴛᴏ ᴀssɪɢɴ ᴛᴏ ᴛʜɪs ᴘᴏsᴛ:</blockquote>"
+    )
+
+    keyboard = []
+    for c in page_items:
+        c_name = c["name"]
+        cid = c["_id"]
+        btn_label = f"• {c_name} •" if curr_cat and curr_cat.lower() == c_name.lower() else c_name
+        keyboard.append([InlineKeyboardButton(btn_label, callback_data=f"mp_set_cat:{post_id}:{cid}")])
+
+    if total_pages > 1:
+        prev_p = page - 1 if page > 0 else total_pages - 1
+        next_p = page + 1 if page < total_pages - 1 else 0
+        keyboard.append([
+            InlineKeyboardButton("‹‹", callback_data=f"mp_cat_menu:{post_id}:{prev_p}", style=ButtonStyle.PRIMARY),
+            InlineKeyboardButton(f"{page + 1}/{total_pages}", callback_data="noop"),
+            InlineKeyboardButton("››", callback_data=f"mp_cat_menu:{post_id}:{next_p}", style=ButtonStyle.PRIMARY)
+        ])
+
+    if curr_cat:
+        keyboard.append([
+            InlineKeyboardButton("ʀᴇᴍᴏᴠᴇ ᴄᴀᴛᴇɢᴏʀʏ", callback_data=f"mp_rem_cat:{post_id}", style=ButtonStyle.DANGER)
+        ])
+
+    keyboard.append([
+        InlineKeyboardButton("ʙᴀᴄᴋ", callback_data=f"mp_view:{post_id}", style=ButtonStyle.PRIMARY)
+    ])
+    markup = InlineKeyboardMarkup(keyboard)
+    await safe_edit_panel(target_msg, caption, markup)
+
+
+@Bot.on_callback_query(filters.regex(r"^mp_cat_menu:([a-zA-Z0-9_-]+)(?::(\d+))?$"))
+async def cb_mp_cat_menu(client: Bot, callback_query: CallbackQuery):
+    user_states.pop(callback_query.from_user.id, None)
+    post_id = callback_query.matches[0].group(1)
+    page_str = callback_query.matches[0].group(2)
+    page = int(page_str) if page_str else 0
+    post = await get_managed_post(post_id)
+    if not post:
+        return await callback_query.answer("ⓘ ᴘᴏsᴛ ɴᴏᴛ ғᴏᴜɴᴅ!", show_alert=True)
+    await render_category_select_menu(client, callback_query.message, post, page=page)
+    await callback_query.answer()
+
+
+@Bot.on_callback_query(filters.regex(r"^mp_set_cat:([a-zA-Z0-9_-]+):([^:]+)$"))
+async def cb_mp_set_cat(client: Bot, callback_query: CallbackQuery):
+    user_states.pop(callback_query.from_user.id, None)
+    post_id = callback_query.matches[0].group(1)
+    cat_id = callback_query.matches[0].group(2)
+    post = await get_managed_post(post_id)
+    if not post:
+        return await callback_query.answer("ⓘ ᴘᴏsᴛ ɴᴏᴛ ғᴏᴜɴᴅ!", show_alert=True)
+
+    cat = await get_category(cat_id)
+    if not cat:
+        return await callback_query.answer("ⓘ ᴄᴀᴛᴇɢᴏʀʏ ɴᴏ ʟᴏɴɢᴇʀ ᴇxɪsᴛs!", show_alert=True)
+
+    cat_name = cat["name"]
+    await set_post_category(post_id, cat_name)
+    post["category"] = cat_name
+    post["category_id"] = cat["_id"]
+    post["indexed"] = True
+    if not post.get("index_title"):
+        post["index_title"] = post["name"]
+        post["index_title_lower"] = post["name"].lower()
+
+    await callback_query.answer(f"ᴄᴀᴛᴇɢᴏʀʏ sᴇᴛ & ᴄᴏɴɴᴇᴄᴛᴇᴅ: {cat_name}")
+    await render_post_settings(client, callback_query.message, post, is_edit=True)
+
+
+@Bot.on_callback_query(filters.regex(r"^mp_rem_cat:([a-zA-Z0-9_-]+)$"))
+async def cb_mp_rem_cat(client: Bot, callback_query: CallbackQuery):
+    user_states.pop(callback_query.from_user.id, None)
+    post_id = callback_query.matches[0].group(1)
+    post = await get_managed_post(post_id)
+    if not post:
+        return await callback_query.answer("ⓘ ᴘᴏsᴛ ɴᴏᴛ ғᴏᴜɴᴅ!", show_alert=True)
+
+    await set_post_category(post_id, None)
+    post["category"] = None
+    post["category_id"] = None
+    post["indexed"] = False
+    post["index_title"] = None
+
+    await callback_query.answer("ᴄᴀᴛᴇɢᴏʀʏ ʀᴇᴍᴏᴠᴇᴅ & ᴅɪsᴄᴏɴɴᴇᴄᴛᴇᴅ ғʀᴏᴍ ɪɴᴅᴇx!")
+    await render_post_settings(client, callback_query.message, post, is_edit=True)
+
+
 @Bot.on_callback_query(filters.regex(r"^mp_idx_menu:([a-zA-Z0-9_-]+)$"))
 async def cb_mp_idx_menu(client: Bot, callback_query: CallbackQuery):
     user_states.pop(callback_query.from_user.id, None)
@@ -361,6 +491,11 @@ async def cb_mp_idx_menu(client: Bot, callback_query: CallbackQuery):
     post = await get_managed_post(post_id)
     if not post:
         return await callback_query.answer("ⓘ ᴘᴏsᴛ ɴᴏᴛ ғᴏᴜɴᴅ!", show_alert=True)
+    if not post.get("category"):
+        return await callback_query.answer(
+            "ⓘ ᴘʟᴇᴀsᴇ sᴇʟᴇᴄᴛ ᴀ ᴄᴀᴛᴇɢᴏʀʏ ғɪʀsᴛ ʙᴇғᴏʀᴇ ᴄᴏɴɴᴇᴄᴛɪɴɢ ᴛᴏ ɪɴᴅᴇx!",
+            show_alert=True
+        )
     await render_index_connect_menu(client, callback_query.message, post)
     await callback_query.answer()
 
@@ -372,6 +507,12 @@ async def cb_mp_idx_def(client: Bot, callback_query: CallbackQuery):
     post = await get_managed_post(post_id)
     if not post:
         return await callback_query.answer("ⓘ ᴘᴏsᴛ ɴᴏᴛ ғᴏᴜɴᴅ!", show_alert=True)
+
+    if not post.get("category"):
+        return await callback_query.answer(
+            "ⓘ ᴘʟᴇᴀsᴇ sᴇʟᴇᴄᴛ ᴀ ᴄᴀᴛᴇɢᴏʀʏ ғɪʀsᴛ ʙᴇғᴏʀᴇ ᴄᴏɴɴᴇᴄᴛɪɴɢ ᴛᴏ ɪɴᴅᴇx!",
+            show_alert=True
+        )
 
     default_name = post["name"]
     await set_post_index(post_id, True, default_name)
@@ -389,6 +530,12 @@ async def cb_mp_idx_cust(client: Bot, callback_query: CallbackQuery):
     post = await get_managed_post(post_id)
     if not post:
         return await callback_query.answer("ⓘ ᴘᴏsᴛ ɴᴏᴛ ғᴏᴜɴᴅ!", show_alert=True)
+
+    if not post.get("category"):
+        return await callback_query.answer(
+            "ⓘ ᴘʟᴇᴀsᴇ sᴇʟᴇᴄᴛ ᴀ ᴄᴀᴛᴇɢᴏʀʏ ғɪʀsᴛ ʙᴇғᴏʀᴇ ᴄᴏɴɴᴇᴄᴛɪɴɢ ᴛᴏ ɪɴᴅᴇx!",
+            show_alert=True
+        )
 
     user_states[uid] = {
         "action": "wait_index_custom_name",
@@ -786,6 +933,14 @@ async def cb_mp_toggle_ar(client: Bot, callback_query: CallbackQuery):
         return await callback_query.answer("ᴘᴏsᴛ ɴᴏᴛ ғᴏᴜɴᴅ!", show_alert=True)
 
     new_state = not post.get("auto_reply", False)
+    if new_state:
+        has_content = bool(post.get("pic") or post.get("text") or post.get("buttons"))
+        if not has_content:
+            return await callback_query.answer(
+                "ⓘ ᴘʟᴇᴀsᴇ ᴄᴏɴғɪɢᴜʀᴇ ᴘɪᴄ, ᴛᴇxᴛ, ᴏʀ ʙᴜᴛᴛᴏɴs ʙᴇғᴏʀᴇ ᴇɴᴀʙʟɪɴɢ ᴀᴜᴛᴏ ʀᴇᴘʟʏ!",
+                show_alert=True
+            )
+
     await update_managed_post(post_id, {"auto_reply": new_state})
     post["auto_reply"] = new_state
 
