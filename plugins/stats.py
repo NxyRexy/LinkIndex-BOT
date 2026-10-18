@@ -31,17 +31,17 @@ from pyrogram.types import (
 from config import Config
 
 try:
-    from database.database import DARKXSIDE78 as db
+    from database.database import SHADOWEDTOMB as db
 except ImportError:
     try:
-        from helper.database import DARKXSIDE78 as db
+        from helper.database import SHADOWEDTOMB as db
     except ImportError:
         db = None
 
 try:
-    from plugins.admin import admin_svc, _on_cooldown
+    from plugins.admin import admin_svc, _on_cooldown, _admin_or_sudo_filter
 except ImportError:
-    from plugins.adminframework.admin import admin_svc, _on_cooldown
+    from plugins.adminframework.admin import admin_svc, _on_cooldown, _admin_or_sudo_filter
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ except Exception:
 # Constants & Thresholds
 # =============================================================================
 
-STATS_PIC = "https://i.ibb.co/9HfLMddD/photo-2026-09-05-08-56-16-7681972402477072408.jpg"
+STATS_PIC = "https://iili.io/nwKbUg9.jpg"
 PROCESS_STARTED_MONO = time.monotonic()
 PROCESS_STARTED_WALL = getattr(Config, "BOT_UPTIME", time.time())
 
@@ -1180,7 +1180,7 @@ async def _build_system_stats_text(client: Client) -> str:
 # StatsController & Handlers (Layer 6)
 # =============================================================================
 
-@Client.on_message(filters.command(["stats", "system", "systerm"]))
+@Client.on_message(filters.command(["stats", "system", "systerm"]) & _admin_or_sudo_filter())
 async def stats_command(client: Client, message: Message) -> None:
     user = message.from_user
     if not user or not await is_stats_admin(user.id):
