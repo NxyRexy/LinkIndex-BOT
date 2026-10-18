@@ -67,7 +67,10 @@ if OWNER_ID not in ADMINS:
     ADMINS.append(OWNER_ID)
 
 
+import os
 import sys
+import re
+
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -75,20 +78,85 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="[%(asctime)s - %(levelname)s] - %(name)s - %(message)s",
-    datefmt='%d-%b-%y %H:%M:%S',
-    handlers=[
-        RotatingFileHandler(
-            LOG_FILE_NAME,
-            maxBytes=50000000,
-            backupCount=10,
-            encoding="utf-8"
-        ),
-        logging.StreamHandler(sys.stdout)
-    ]
+if os.name == "nt":
+    try:
+        os.system("")
+    except Exception:
+        pass
+
+
+class _ColoredConsoleFormatter(logging.Formatter):
+    """Vibrant, aesthetic ANSI colored formatter for terminal console output."""
+    RESET = "\033[0m"
+    GRAY = "\033[90m"
+    CYAN = "\033[36m"
+    BRIGHT_CYAN = "\033[96m"
+    BLUE = "\033[94m"
+    GREEN = "\033[92m"
+    YELLOW = "\033[93m"
+    RED = "\033[91m"
+
+    LEVEL_MAP = {
+        logging.DEBUG: ("\033[35mDEBUG   ", RESET),
+        logging.INFO: ("\033[1;36mINFO    ", RESET),
+        logging.WARNING: ("\033[1;33mWARNING ", RESET),
+        logging.ERROR: ("\033[1;31mERROR   ", RESET),
+        logging.CRITICAL: ("\033[1;41;97mCRITICAL", RESET),
+    }
+
+    def format(self, record: logging.LogRecord) -> str:
+        asctime = self.formatTime(record, self.datefmt)
+        lvl_prefix, lvl_suffix = self.LEVEL_MAP.get(record.levelno, (self.BRIGHT_CYAN, self.RESET))
+        time_part = f"{self.GRAY}[{self.CYAN}{asctime}{self.GRAY}]{self.RESET}"
+        lvl_part = f"{lvl_prefix}{lvl_suffix}"
+        name_part = f"{self.BLUE}{record.name}{self.RESET}"
+        msg = record.getMessage()
+        if record.levelno >= logging.ERROR:
+            msg = f"{self.RED}{msg}{self.RESET}"
+        elif record.levelno == logging.WARNING:
+            msg = f"{self.YELLOW}{msg}{self.RESET}"
+
+        res = f"{time_part} {self.GRAY}•{self.RESET} {lvl_part} {self.GRAY}•{self.RESET} {name_part} {self.GRAY}»{self.RESET} {msg}"
+        if record.exc_info:
+            res += "\n" + self.formatException(record.exc_info)
+        return res
+
+
+class _PlainFileFormatter(logging.Formatter):
+    """Strips all ANSI escape sequences so log files stay clean plain text."""
+    _ANSI_RE = re.compile(r'\x1b\[[0-9;]*[a-zA-Z]')
+
+    def format(self, record: logging.LogRecord) -> str:
+        msg = super().format(record)
+        return self._ANSI_RE.sub('', msg)
+
+
+_file_handler = RotatingFileHandler(
+    LOG_FILE_NAME,
+    maxBytes=50000000,
+    backupCount=10,
+    encoding="utf-8"
 )
+_file_handler.setFormatter(
+    _PlainFileFormatter(
+        "[%(asctime)s - %(levelname)s] - %(name)s - %(message)s",
+        datefmt='%d-%b-%y %H:%M:%S'
+    )
+)
+
+_console_handler = logging.StreamHandler(sys.stdout)
+_console_handler.setFormatter(
+    _ColoredConsoleFormatter(
+        datefmt='%d-%b-%y %H:%M:%S'
+    )
+)
+
+_root_logger = logging.getLogger()
+_root_logger.setLevel(logging.INFO)
+_root_logger.handlers.clear()
+_root_logger.addHandler(_file_handler)
+_root_logger.addHandler(_console_handler)
+
 logging.getLogger("pyrogram").setLevel(logging.WARNING)
 
 def LOGGER(name: str) -> logging.Logger:
@@ -112,3 +180,27 @@ class Config:
     BOT_STATS_TEXT = BOT_STATS_TEXT
     USER_REPLY_TEXT = USER_REPLY_TEXT
 
+
+__all__ = [
+    "TG_BOT_TOKEN",
+    "APP_ID",
+    "API_HASH",
+    "OWNER_ID",
+    "PORT",
+    "DB_URI",
+    "DB_NAME",
+    "TG_BOT_WORKERS",
+    "START_PIC",
+    "START_IMG",
+    "ABOUT_PIC",
+    "FORCE_PIC",
+    "START_MSG",
+    "ABOUT_TXT",
+    "BOT_STATS_TEXT",
+    "USER_REPLY_TEXT",
+    "LOG_FILE_NAME",
+    "DATABASE_CHANNEL",
+    "ADMINS",
+    "LOGGER",
+    "Config",
+]
