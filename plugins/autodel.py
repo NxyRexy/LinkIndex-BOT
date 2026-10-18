@@ -41,7 +41,7 @@ from pyrogram.types import (
 )
 
 from config import Config
-from helper.database import DARKXSIDE78
+from helper.database import SHADOWEDTOMB
 from plugins.admin import (
     _admin_or_sudo_filter,
     _sudo_filter,
@@ -96,7 +96,7 @@ _telegram_delete_sem: asyncio.Semaphore = asyncio.Semaphore(10)
 _prompt_meta_lock: asyncio.Lock = asyncio.Lock()
 _active_user_prompts: dict[int, asyncio.Task] = {}
 
-AUTODEL_PIC: str = "https://kappa.lol/n4oHwZ"
+AUTODEL_PIC: str = "https://iili.io/nwf9Hmu.jpg"
 MIN_TIMER_SECONDS: int = 10
 MAX_TIMER_SECONDS: int = 2592000  # 30 days
 
@@ -303,8 +303,8 @@ class AutoDeleteService:
 
             try:
                 status, timer = await asyncio.gather(
-                    DARKXSIDE78.get_auto_delete(),
-                    DARKXSIDE78.get_del_timer(),
+                    SHADOWEDTOMB.get_auto_delete(),
+                    SHADOWEDTOMB.get_del_timer(),
                 )
             except Exception as exc:
                 logger.error(f"[autodel.svc] get_settings error: {exc}")
@@ -335,7 +335,7 @@ class AutoDeleteService:
                 return self._cache_link_expiry
 
         try:
-            exp = await DARKXSIDE78.get_link_expiry()
+            exp = await SHADOWEDTOMB.get_link_expiry()
         except Exception as exc:
             logger.error(f"[autodel.svc] get_link_expiry error: {exc}")
             exp = 600
@@ -359,7 +359,7 @@ class AutoDeleteService:
         global _config_generation
 
         async with _config_lock:
-            await DARKXSIDE78.set_auto_delete(enabled)
+            await SHADOWEDTOMB.set_auto_delete(enabled)
             _config_generation += 1
 
             async with self._lock:
@@ -384,14 +384,14 @@ class AutoDeleteService:
 
             if status is None:
                 try:
-                    status = await DARKXSIDE78.get_auto_delete()
+                    status = await SHADOWEDTOMB.get_auto_delete()
                 except Exception as exc:
                     logger.error(f"[autodel.svc] toggle read error: {exc}")
                     raise
 
             new_status = not status
             try:
-                await DARKXSIDE78.set_auto_delete(new_status)
+                await SHADOWEDTOMB.set_auto_delete(new_status)
             except Exception as exc:
                 logger.error(f"[autodel.svc] toggle write error: {exc}")
                 raise
@@ -417,7 +417,7 @@ class AutoDeleteService:
             )
 
         async with _config_lock:
-            await DARKXSIDE78.set_del_timer(timer_seconds)
+            await SHADOWEDTOMB.set_del_timer(timer_seconds)
             _config_generation += 1
 
             async with self._lock:
@@ -438,7 +438,7 @@ class AutoDeleteService:
             )
 
         async with _config_lock:
-            await DARKXSIDE78.set_link_expiry(expiry_seconds)
+            await SHADOWEDTOMB.set_link_expiry(expiry_seconds)
             _config_generation += 1
 
             async with self._lock:
@@ -781,7 +781,7 @@ async def _lease_heartbeat(
             except asyncio.TimeoutError:
                 try:
                     for tok, d_ids in list(docs_by_token.items()):
-                        success = await DARKXSIDE78.extend_deletion_lease(
+                        success = await SHADOWEDTOMB.extend_deletion_lease(
                             d_ids, claim_token=tok, extend_seconds=extend_seconds
                         )
                         if not success:
@@ -866,7 +866,7 @@ async def _process_and_ack_chat(
                 completed_by_token[tok].append(doc_id)
             else:
                 # Partial failure: pull handled IDs from Mongo and reschedule failed IDs using job's specific claim_token
-                await DARKXSIDE78.update_deletion_job_progress(
+                await SHADOWEDTOMB.update_deletion_job_progress(
                     doc_id=doc_id,
                     handled_msg_ids=list(job_handled),
                     remaining_msg_ids=list(job_failed),
@@ -877,7 +877,7 @@ async def _process_and_ack_chat(
 
         # Acknowledge fully completed jobs grouped by their claim_token
         for tok, c_doc_ids in completed_by_token.items():
-            await DARKXSIDE78.acknowledge_deletions(c_doc_ids, claim_token=tok)
+            await SHADOWEDTOMB.acknowledge_deletions(c_doc_ids, claim_token=tok)
             progressed_docs.update(c_doc_ids)
 
         return len(handled_ids), len(failed_ids)
@@ -892,7 +892,7 @@ async def _process_and_ack_chat(
                 unproc_by_token[doc_to_token.get(d)].append(d)
             for tok, u_doc_ids in unproc_by_token.items():
                 try:
-                    await DARKXSIDE78.release_deletions(
+                    await SHADOWEDTOMB.release_deletions(
                         u_doc_ids, claim_token=tok, retry_delay_seconds=60
                     )
                 except Exception as r_exc:
@@ -912,7 +912,7 @@ async def _autodel_worker(client: Client) -> None:
     while _worker_running:
         try:
             # Claim up to 50 jobs with generous 600s lease
-            due_jobs = await DARKXSIDE78.claim_due_deletions(limit=50, lease_seconds=600)
+            due_jobs = await SHADOWEDTOMB.claim_due_deletions(limit=50, lease_seconds=600)
             if due_jobs:
                 chat_jobs = defaultdict(list)
                 for job in due_jobs:
