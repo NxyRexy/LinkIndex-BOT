@@ -348,8 +348,8 @@ async def process_start_payload(client: Client, chat_id: int, user: Any, payload
             post_invite_links[(chat_id, sent_msg.id)] = invite_link
 
             if autodel_enabled and autodel_timer > 0:
-                from database.database import DARKXSIDE78
-                await DARKXSIDE78.schedule_auto_delete(
+                from database.database import SHADOWEDTOMB
+                await SHADOWEDTOMB.schedule_auto_delete(
                     chat_id=chat_id,
                     message_ids=[sent_msg.id],
                     delay=autodel_timer,
