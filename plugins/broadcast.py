@@ -2496,10 +2496,3 @@ __all__ = [
     "RetryPolicy",
 ]
 
-log.info(
-    f"[✓] Broadcast Platform Engine V10.2 loaded — "
-    f"ProgressTracker (Contiguous Safe Watermark), GlobalRateLimiter({GLOBAL_RPS_LIMIT}rps), "
-    f"RollingCircuitBreaker (Zero-Drop Event-Driven), FloodWaitCoordinator, WorkerPool 2.0, "
-    f"Producer Failure Isolation, True CAS Checkpoints, Source Integrity Binding, "
-    f"Durable Pause State, Leak-Proof Reservation Guard, Delivery Audit Ledger"
-)
