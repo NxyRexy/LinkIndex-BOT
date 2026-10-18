@@ -421,7 +421,7 @@ async def cb_handler(client: Bot, query: CallbackQuery):
             reply_markup=InlineKeyboardMarkup([
                 [
                     InlineKeyboardButton('ʙᴀᴄᴋ', callback_data='start'),
-                    InlineKeyboardButton('ᴄʟᴏsᴇ', callback_data='close_str', style=ButtonStyle.DANGER)
+                    InlineKeyboardButton('ᴄʟᴏsᴇ', callback_data='close_str')
                 ]
             ]),
         )
@@ -440,7 +440,7 @@ async def cb_handler(client: Bot, query: CallbackQuery):
             [InlineKeyboardButton("ᴅᴇᴠ", user_id=_DEV_USER_ID)],
             [
                 InlineKeyboardButton("ᴀʙᴏᴜᴛ", callback_data="about"),
-                InlineKeyboardButton("ᴄʟᴏsᴇ", callback_data="close_str", style=ButtonStyle.DANGER),
+                InlineKeyboardButton("ᴄʟᴏsᴇ", callback_data="close_str"),
             ],
         ])
         caption = format_start_msg(query.from_user)
