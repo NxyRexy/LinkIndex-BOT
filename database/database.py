@@ -18,21 +18,29 @@ managed_posts_collection = database['managed_posts']
 post_settings_collection = database['post_settings']
 cgc_groups_collection = database['cgc_groups']
 
-async def add_user(user_id: int) -> bool:
-    """Add a user to the database if they don't exist."""
+async def add_user(user_id: int, first_name: str = "", username: str = "") -> bool:
+    """Add a user to the database if they don't exist or update their details."""
     if not isinstance(user_id, int) or user_id <= 0:
         print(f"Invalid user_id: {user_id}")
         return False
     
     try:
-        existing_user = await user_data.find_one({'_id': user_id})
-        if existing_user:
-            return False
+        update_set: Dict[str, Any] = {}
+        if first_name:
+            update_set['first_name'] = first_name
+        if username:
+            update_set['username'] = username.lstrip('@')
         
-        await user_data.insert_one({'_id': user_id, 'created_at': datetime.now()})
+        update_op: Dict[str, Any] = {
+            '$setOnInsert': {'_id': user_id, 'created_at': datetime.now()}
+        }
+        if update_set:
+            update_op['$set'] = update_set
+            
+        await user_data.update_one({'_id': user_id}, update_op, upsert=True)
         return True
     except Exception as e:
-        print(f"Error adding user {user_id}: {e}")
+        print(f"Error adding/updating user {user_id}: {e}")
         return False
 
 async def present_user(user_id: int) -> bool:
@@ -518,6 +526,149 @@ class DARKXSIDE78:
             print(f"Error removing all admins: {e}")
             return 0
 
+    @staticmethod
+    async def is_user_banned(user_id: int) -> Tuple[bool, Optional[str]]:
+        return await is_user_banned(user_id)
+
+    @staticmethod
+    async def ban_user(user_id: int, reason: str = "Violation of terms") -> bool:
+        return await ban_user(user_id, reason)
+
+    @staticmethod
+    async def unban_user(user_id: int) -> bool:
+        return await unban_user(user_id)
+
+    @staticmethod
+    async def unban_all_users() -> int:
+        return await unban_all_users()
+
+    @staticmethod
+    async def count_banned_users() -> int:
+        return await count_banned_users()
+
+    @staticmethod
+    async def get_banlist_page(page: int, page_size: int = 8) -> List[Dict]:
+        return await get_banlist_page(page, page_size)
+
+    @staticmethod
+    async def get_user_by_username(username: str) -> Optional[Dict]:
+        return await get_user_by_username(username)
+
+
+async def is_user_banned(user_id: int) -> Tuple[bool, Optional[str]]:
+    """Check if a user is banned and return (is_banned, ban_reason)."""
+    try:
+        user = await user_data.find_one({"_id": int(user_id)}, {"ban_status": 1})
+        if not user:
+            return False, None
+        bs = user.get("ban_status", {})
+        return bool(bs.get("is_banned", False)), bs.get("ban_reason")
+    except Exception as e:
+        print(f"Error checking is_user_banned for {user_id}: {e}")
+        return False, None
+
+
+async def ban_user(user_id: int, reason: str = "Violation of terms") -> bool:
+    """Ban a user with reason and timestamp."""
+    try:
+        uid = int(user_id)
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        await user_data.update_one(
+            {"_id": uid},
+            {
+                "$set": {
+                    "ban_status": {
+                        "is_banned": True,
+                        "ban_reason": reason,
+                        "banned_on": now_str
+                    }
+                },
+                "$setOnInsert": {
+                    "created_at": datetime.now()
+                }
+            },
+            upsert=True
+        )
+        return True
+    except Exception as e:
+        print(f"Error banning user {user_id}: {e}")
+        return False
+
+
+async def unban_user(user_id: int) -> bool:
+    """Unban a user."""
+    try:
+        uid = int(user_id)
+        await user_data.update_one(
+            {"_id": uid},
+            {
+                "$set": {
+                    "ban_status": {
+                        "is_banned": False,
+                        "ban_reason": None,
+                        "banned_on": None
+                    }
+                }
+            }
+        )
+        return True
+    except Exception as e:
+        print(f"Error unbanning user {user_id}: {e}")
+        return False
+
+
+async def unban_all_users() -> int:
+    """Unban all banned users and return count of modified users."""
+    try:
+        res = await user_data.update_many(
+            {"ban_status.is_banned": True},
+            {
+                "$set": {
+                    "ban_status": {
+                        "is_banned": False,
+                        "ban_reason": None,
+                        "banned_on": None
+                    }
+                }
+            }
+        )
+        return res.modified_count
+    except Exception as e:
+        print(f"Error unbanning all users: {e}")
+        return 0
+
+
+async def count_banned_users() -> int:
+    """Return the total count of banned users."""
+    try:
+        return await user_data.count_documents({"ban_status.is_banned": True})
+    except Exception as e:
+        print(f"Error counting banned users: {e}")
+        return 0
+
+
+async def get_banlist_page(page: int, page_size: int = 8) -> List[Dict]:
+    """Return a paginated list of banned user documents."""
+    try:
+        skip_count = max(0, page) * page_size
+        cursor = user_data.find({"ban_status.is_banned": True}).skip(skip_count).limit(page_size)
+        return await cursor.to_list(length=page_size)
+    except Exception as e:
+        print(f"Error getting banlist page {page}: {e}")
+        return []
+
+
+async def get_user_by_username(username: str) -> Optional[Dict]:
+    """Find a user by username (case-insensitive)."""
+    try:
+        clean = username.lstrip("@").strip()
+        import re
+        return await user_data.find_one({"username": {"$regex": f"^{re.escape(clean)}$", "$options": "i"}})
+    except Exception as e:
+        print(f"Error finding user by username {username}: {e}")
+        return None
+
+
 
 
 async def set_approval_off(channel_id: int, off: bool = True) -> bool:
@@ -584,6 +735,8 @@ async def init_mongo_indexes():
         await managed_posts_collection.create_index([("indexed", 1)])
         await cgc_groups_collection.create_index([("group_id", 1)])
         await channels_collection.create_index([("channel_id", 1)])
+        await user_data.create_index([("ban_status.is_banned", 1)])
+        await user_data.create_index([("username", 1)])
     except Exception as e:
         print(f"MongoDB index setup notice: {e}")
 
