@@ -24,11 +24,11 @@ TG_BOT_WORKERS = int(os.environ.get("TG_BOT_WORKERS", "40"))
 # Start and About pic
 START_PIC = os.environ.get("START_PIC", "https://iili.io/njmJBXn.jpg")
 START_IMG = START_PIC
-ABOUT_PIC = os.environ.get("ABOUT_PIC", "https://iili.io/njmJ82R.jpg")
+ABOUT_PIC = os.environ.get("ABOUT_PIC", "https://iili.io/nwKP2WX.jpg")
 FORCE_PIC = os.environ.get("FORCE_PIC", START_PIC)
 # Messages
 START_MSG: str = (
-    "<blockquote>›› <b>Hᴇʏ {mention}</b></blockquote>\n"
+    "<blockquote>›› <b>ʜᴇʏ {mention}</b></blockquote>\n"
     "<blockquote>›› <b>ᴘᴜʀᴘᴏꜱᴇ ᴏꜰ ᴛʜᴇ ʙᴏᴛ</b> : ᴛʜɪꜱ ʙᴏᴛ ɪꜱ ᴜꜱᴇᴅ ᴛᴏ ꜱᴛᴏʀᴇ ᴀɴᴅ ꜱʜᴀʀᴇ ᴘᴏꜱᴛꜱ ᴜꜱɪɴɢ ꜱᴘᴇᴄɪᴀʟ ʟɪɴᴋꜱ.</blockquote>"
 )
 
@@ -43,7 +43,7 @@ ABOUT_TXT: str = (
     "</blockquote>"
 )
 
-#--- ---- ---- --- --- --- - -- -  - - - - - - - - - - - --  - -
+
 
 # Logging
 LOG_FILE_NAME = "links-sharingbot.txt"
@@ -174,8 +174,6 @@ class Config:
     ABOUT_PIC = ABOUT_PIC
     FORCE_PIC = FORCE_PIC
     DATABASE_CHANNEL = DATABASE_CHANNEL
-    BOT_STATS_TEXT = BOT_STATS_TEXT
-    USER_REPLY_TEXT = USER_REPLY_TEXT
 
 
 __all__ = [
@@ -193,11 +191,10 @@ __all__ = [
     "FORCE_PIC",
     "START_MSG",
     "ABOUT_TXT",
-    "BOT_STATS_TEXT",
-    "USER_REPLY_TEXT",
     "LOG_FILE_NAME",
     "DATABASE_CHANNEL",
     "ADMINS",
     "LOGGER",
     "Config",
 ]
+
