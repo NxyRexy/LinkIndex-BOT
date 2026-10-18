@@ -21,22 +21,27 @@ DB_NAME = os.environ.get("DB_NAME", "LinkShare")
 TG_BOT_WORKERS = int(os.environ.get("TG_BOT_WORKERS", "40"))
 #--- ---- ---- --- --- --- - -- -  - - - - - - - - - - - --  - -
 
-# Start pic
-START_PIC = "https://telegra.ph/file/f3d3aff9ec422158feb05-d2180e3665e0ac4d32.jpg"
-START_IMG = "https://telegra.ph/file/f3d3aff9ec422158feb05-d2180e3665e0ac4d32.jpg"
+# Start and About pic
+START_PIC = os.environ.get("START_PIC", "https://iili.io/njmJBXn.jpg")
+START_IMG = START_PIC
+ABOUT_PIC = os.environ.get("ABOUT_PIC", "https://iili.io/njmJ82R.jpg")
 FORCE_PIC = os.environ.get("FORCE_PIC", START_PIC)
 # Messages
-START_MSG = os.environ.get("START_MESSAGE", "<b>ᴡᴇʟᴄᴏᴍᴇ ᴛᴏ ᴛʜᴇ ᴀᴅᴠᴀɴᴄᴇᴅ ʟɪɴᴋs sʜᴀʀɪɴɢ ʙᴏᴛ. ᴡɪᴛʜ ᴛʜɪs ʙᴏᴛ, ʏᴏᴜ ᴄᴀɴ sʜᴀʀᴇ ʟɪɴᴋs ᴀɴᴅ ᴋᴇᴇᴘ ʏᴏᴜʀ ᴄʜᴀɴɴᴇʟs sᴀғᴇ ғʀᴏᴍ ᴄᴏᴘʏʀɪɢʜᴛ ɪssᴜᴇs.\n\n<blockquote>‣ ᴍᴀɪɴᴛᴀɪɴᴇᴅ ʙʏ : <a href='https://t.me/codeflix_bots'>ʏᴀᴛᴏ</a></blockquote></b>")
-HELP = os.environ.get("HELP_MESSAGE", "<b><blockquote expandable>» Creator: <a href=https://t.me/proyato>Yato</a>\n» Our Community: <a href=https://t.me/otakuflix_network>Flix Network</a>\n» Anime Channel: <a href=https://t.me/animes_cruise>Anime Cruise</a>\n» Ongoing Anime: <a href=https://t.me/Ongoing_cruise>Ongoing cruise</a>\n» Developer: <a href=https://t.me/onlyyuji>Yuji</a></b>")
-ABOUT = os.environ.get("ABOUT_MESSAGE", "<b><blockquote expandable>This bot is developed by Yato (@ProYato) to securely share Telegram channel links with temporary invite links, protecting your channels from copyright issues.</b>")
+START_MSG: str = (
+    "<blockquote>›› <b>Hᴇʏ {mention}</b></blockquote>\n"
+    "<blockquote>›› <b>ᴘᴜʀᴘᴏꜱᴇ ᴏꜰ ᴛʜᴇ ʙᴏᴛ</b> : ᴛʜɪꜱ ʙᴏᴛ ɪꜱ ᴜꜱᴇᴅ ᴛᴏ ꜱᴛᴏʀᴇ ᴀɴᴅ ꜱʜᴀʀᴇ ᴘᴏꜱᴛꜱ ᴜꜱɪɴɢ ꜱᴘᴇᴄɪᴀʟ ʟɪɴᴋꜱ.</blockquote>"
+)
 
-ABOUT_TXT = """<b>›› ᴄᴏᴍᴍᴜɴɪᴛʏ: <a href='https://t.me/otakuflix_network'>ᴏᴛᴀᴋᴜғʟɪx</a>
-<blockquote expandable>›› ᴜᴘᴅᴀᴛᴇs ᴄʜᴀɴɴᴇʟ: <a href='https://t.me/codeflix_bots'>Cʟɪᴄᴋ ʜᴇʀᴇ</a>
-›› ᴏᴡɴᴇʀ: <a href='https://t.me/cosmic_freak'>ʏᴀᴛᴏ</a>
-›› ʟᴀɴɢᴜᴀɢᴇ: <a href='https://docs.python.org/3/'>Pʏᴛʜᴏɴ 3</a>
-›› ʟɪʙʀᴀʀʏ: <a href='https://docs.pyrogram.org/'>Pʏʀᴏɢʀᴀᴍ ᴠ2</a>
-›› ᴅᴀᴛᴀʙᴀsᴇ: <a href='https://www.mongodb.com/docs/'>Mᴏɴɢᴏ ᴅʙ</a>
-›› ᴅᴇᴠᴇʟᴏᴘᴇʀ: @ProYato</b></blockquote>""" # Bhosdiwalo agar developer me Yato ka username hataya to agli baar se koi repo public nhi krunga!!
+ABOUT_TXT: str = (
+    "<pre>❐ 𝗨𝗡𝗜𝗧 𝗣𝗥𝗢𝗙𝗜𝗟𝗘</pre>\n"
+    "<blockquote>"
+    "◍ <b>ᴍᴀsᴛᴇʀ</b> : <a href='https://t.me/NyxRexy'>レクシー</a>\n"
+    "◍ <b>ᴅᴇᴠᴇʟᴏᴘᴇʀ</b> : <a href='https://t.me/NyxRexy'>レクシー</a>\n"
+    "◍ <b>ᴍᴀɪɴ ᴄʜᴀɴɴᴇʟ</b> : <a href='https://t.me/ShadowedTomb'>ᴇɴᴛᴇʀ</a>\n"
+    "◍ <b>ꜱᴜᴘᴘᴏʀᴛ</b> : <a href='https://t.me/iAvoidGay'>ɢᴇᴛ ʜᴇʟᴘ</a>\n"
+    "◍ <b>ꜱᴏᴜʀᴄᴇ</b> : <a href='https://t.me/ShadowedTomb'>ᴇxᴘʟᴏʀᴇ</a>"
+    "</blockquote>"
+)
 
 #--- ---- ---- --- --- --- - -- -  - - - - - - - - - - - --  - -
 # Default
@@ -62,6 +67,14 @@ if OWNER_ID not in ADMINS:
     ADMINS.append(OWNER_ID)
 
 
+import sys
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 logging.basicConfig(
     level=logging.INFO,
     format="[%(asctime)s - %(levelname)s] - %(name)s - %(message)s",
@@ -70,12 +83,32 @@ logging.basicConfig(
         RotatingFileHandler(
             LOG_FILE_NAME,
             maxBytes=50000000,
-            backupCount=10
+            backupCount=10,
+            encoding="utf-8"
         ),
-        logging.StreamHandler()
+        logging.StreamHandler(sys.stdout)
     ]
 )
 logging.getLogger("pyrogram").setLevel(logging.WARNING)
 
 def LOGGER(name: str) -> logging.Logger:
     return logging.getLogger(name)
+
+class Config:
+    OWNER_ID = OWNER_ID
+    ADMINS = ADMINS
+    DB_URI = DB_URI
+    DB_NAME = DB_NAME
+    TG_BOT_TOKEN = TG_BOT_TOKEN
+    APP_ID = APP_ID
+    API_HASH = API_HASH
+    TG_BOT_WORKERS = TG_BOT_WORKERS
+    PORT = PORT
+    START_PIC = START_PIC
+    START_IMG = START_IMG
+    ABOUT_PIC = ABOUT_PIC
+    FORCE_PIC = FORCE_PIC
+    DATABASE_CHANNEL = DATABASE_CHANNEL
+    BOT_STATS_TEXT = BOT_STATS_TEXT
+    USER_REPLY_TEXT = USER_REPLY_TEXT
+
