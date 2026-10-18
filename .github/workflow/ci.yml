@@ -1,4 +1,4 @@
-name: CI
+name: CI & Quality Check
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
 
 jobs:
   validate:
-    name: Code Validation
+    name: Python Syntax & Compile Check
     runs-on: ubuntu-latest
 
     steps:
@@ -29,3 +29,20 @@ jobs:
       - name: Syntax & Compilation Check
         run: |
           python -m compileall -q .
+
+  docker-build:
+    name: Docker Build Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Test Docker Build
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: false
+          tags: linkshare:ci-test
