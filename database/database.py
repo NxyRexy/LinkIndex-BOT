@@ -5,7 +5,7 @@ import motor.motor_asyncio
 import base64
 from config import DB_URI, DB_NAME
 from datetime import datetime, timedelta
-from typing import List, Optional, Any
+from typing import List, Optional, Any, Tuple, Dict, Set
 
 dbclient = motor.motor_asyncio.AsyncIOMotorClient(DB_URI)
 database = dbclient[DB_NAME]
@@ -14,6 +14,9 @@ database = dbclient[DB_NAME]
 user_data = database['users']
 channels_collection = database['channels']
 fsub_channels_collection = database['fsub_channels']
+managed_posts_collection = database['managed_posts']
+post_settings_collection = database['post_settings']
+cgc_groups_collection = database['cgc_groups']
 
 async def add_user(user_id: int) -> bool:
     """Add a user to the database if they don't exist."""
@@ -515,16 +518,7 @@ class DARKXSIDE78:
             print(f"Error removing all admins: {e}")
             return 0
 
-async def get_original_link(channel_id: int) -> Optional[str]:
-    """Get the original link stored for a channel (used by /genlink)."""
-    if not isinstance(channel_id, int):
-        return None
-    try:
-        channel = await channels_collection.find_one({"channel_id": channel_id, "status": "active"})
-        return channel.get("original_link") if channel and "original_link" in channel else None
-    except Exception as e:
-        print(f"Error fetching original link for channel {channel_id}: {e}")
-        return None
+
 
 async def set_approval_off(channel_id: int, off: bool = True) -> bool:
     """Set approval_off flag for a channel."""
@@ -552,3 +546,288 @@ async def is_approval_off(channel_id: int) -> bool:
     except Exception as e:
         print(f"Error checking approval_off for channel {channel_id}: {e}")
         return False
+
+# ==================== MANAGED POSTS HELPERS & PRODUCTION CACHE ====================
+
+# High-speed in-memory caches for 20+ req/s production throughput
+_post_reply_mode_cache: Optional[Tuple[str, float]] = None
+_cgc_group_ids_cache: Optional[Tuple[set[int], float]] = None
+_indexed_posts_cache: Optional[Tuple[list[dict], float]] = None
+_auto_reply_cache: Optional[Tuple[dict[str, dict], float]] = None
+_CACHE_TTL = 60.0  # seconds
+
+
+def invalidate_cgc_cache():
+    global _cgc_group_ids_cache
+    _cgc_group_ids_cache = None
+
+
+def invalidate_reply_mode_cache():
+    global _post_reply_mode_cache
+    _post_reply_mode_cache = None
+
+
+def invalidate_indexed_posts_cache():
+    global _indexed_posts_cache
+    _indexed_posts_cache = None
+
+
+def invalidate_auto_reply_cache():
+    global _auto_reply_cache
+    _auto_reply_cache = None
+
+
+async def init_mongo_indexes():
+    """Builds compound background indexes in MongoDB for high concurrent performance."""
+    try:
+        await managed_posts_collection.create_index([("name_lower", 1), ("auto_reply", 1)])
+        await managed_posts_collection.create_index([("indexed", 1)])
+        await cgc_groups_collection.create_index([("group_id", 1)])
+        await channels_collection.create_index([("channel_id", 1)])
+    except Exception as e:
+        print(f"MongoDB index setup notice: {e}")
+
+
+async def create_or_get_managed_post(name: str) -> dict:
+    name_clean = name.strip()
+    name_lower = name_clean.lower()
+    existing = await managed_posts_collection.find_one({"name_lower": name_lower})
+    if existing:
+        return existing
+    import uuid
+    post_id = str(uuid.uuid4())[:8]
+    doc = {
+        "_id": post_id,
+        "name": name_clean,
+        "name_lower": name_lower,
+        "auto_reply": False,
+        "pic": None,
+        "text": None,
+        "buttons": None,
+        "alerts": [],
+        "created_at": datetime.now(),
+        "updated_at": datetime.now(),
+    }
+    await managed_posts_collection.insert_one(doc)
+    invalidate_auto_reply_cache()
+    return doc
+
+
+async def get_managed_post(post_id: str) -> Optional[dict]:
+    return await managed_posts_collection.find_one({"_id": post_id})
+
+
+async def get_all_managed_posts() -> list[dict]:
+    cursor = managed_posts_collection.find().sort("created_at", -1)
+    return await cursor.to_list(length=None)
+
+
+async def update_managed_post(post_id: str, updates: dict) -> bool:
+    updates["updated_at"] = datetime.now()
+    res = await managed_posts_collection.update_one({"_id": post_id}, {"$set": updates})
+    invalidate_auto_reply_cache()
+    invalidate_indexed_posts_cache()
+    return res.modified_count > 0
+
+
+async def delete_managed_post(post_id: str) -> bool:
+    res = await managed_posts_collection.delete_one({"_id": post_id})
+    invalidate_auto_reply_cache()
+    invalidate_indexed_posts_cache()
+    return res.deleted_count > 0
+
+
+async def find_auto_reply_post(trigger_text: str) -> Optional[dict]:
+    """Ultra-fast O(1) in-memory auto-reply lookup with self-healing background refresh."""
+    global _auto_reply_cache
+    if not trigger_text:
+        return None
+    trigger = trigger_text.strip().lower()
+
+    now = time.time()
+    if _auto_reply_cache and (now - _auto_reply_cache[1]) < _CACHE_TTL:
+        return _auto_reply_cache[0].get(trigger)
+
+    try:
+        cursor = managed_posts_collection.find({"auto_reply": True})
+        docs = await cursor.to_list(length=None)
+        lookup = {d["name_lower"]: d for d in docs if "name_lower" in d}
+        _auto_reply_cache = (lookup, now)
+        return lookup.get(trigger)
+    except Exception as e:
+        print(f"Error finding auto reply post: {e}")
+        return await managed_posts_collection.find_one({"name_lower": trigger, "auto_reply": True})
+
+
+async def set_post_index(post_id: str, is_indexed: bool, index_title: Optional[str] = None) -> bool:
+    """Connects or disconnects a post from the index with a default or custom name."""
+    updates = {
+        "indexed": is_indexed,
+        "index_title": index_title if is_indexed else None,
+        "index_title_lower": index_title.strip().lower() if is_indexed and index_title else None,
+        "updated_at": datetime.now()
+    }
+    res = await managed_posts_collection.update_one({"_id": post_id}, {"$set": updates})
+    invalidate_indexed_posts_cache()
+    return res.modified_count > 0 or res.matched_count > 0
+
+
+async def get_all_indexed_posts() -> list[dict]:
+    """Retrieves all indexed posts with high-speed in-memory caching."""
+    global _indexed_posts_cache
+    now = time.time()
+    if _indexed_posts_cache and (now - _indexed_posts_cache[1]) < _CACHE_TTL:
+        return _indexed_posts_cache[0]
+
+    try:
+        cursor = managed_posts_collection.find({"indexed": True}).sort("created_at", -1)
+        posts = await cursor.to_list(length=None)
+        _indexed_posts_cache = (posts, now)
+        return posts
+    except Exception as e:
+        print(f"Error retrieving indexed posts: {e}")
+        return []
+
+
+async def total_indexed_posts_count() -> int:
+    """Counts total indexed posts instantly from cached list."""
+    posts = await get_all_indexed_posts()
+    return len(posts)
+
+
+# ==================== CGC & REPLY MODE HELPERS ====================
+
+async def get_post_reply_mode() -> str:
+    """Returns 'pm', 'cgc', 'pm_cgc', or 'off'. Cached in-memory for 0ms lookup."""
+    global _post_reply_mode_cache
+    now = time.time()
+    if _post_reply_mode_cache and (now - _post_reply_mode_cache[1]) < _CACHE_TTL:
+        return _post_reply_mode_cache[0]
+
+    mode = "pm"
+    try:
+        doc = await post_settings_collection.find_one({"_id": "reply_mode"})
+        if doc and "mode" in doc:
+            mode = doc["mode"]
+    except Exception as e:
+        print(f"Error getting post reply mode: {e}")
+
+    _post_reply_mode_cache = (mode, now)
+    return mode
+
+
+async def set_post_reply_mode(mode: str) -> bool:
+    """Sets reply mode to 'pm', 'cgc', 'pm_cgc', or 'off'."""
+    global _post_reply_mode_cache
+    if mode not in ("pm", "cgc", "pm_cgc", "off"):
+        mode = "pm"
+    try:
+        await post_settings_collection.update_one(
+            {"_id": "reply_mode"},
+            {"$set": {"mode": mode, "updated_at": datetime.now()}},
+            upsert=True
+        )
+        _post_reply_mode_cache = (mode, time.time())
+        return True
+    except Exception as e:
+        print(f"Error setting post reply mode: {e}")
+        return False
+
+
+async def add_cgc_group(group_id: int, title: str) -> bool:
+    """Adds or updates a connected group chat (supports unlimited groups)."""
+    try:
+        group_id = int(group_id)
+        await cgc_groups_collection.update_one(
+            {"$or": [{"_id": group_id}, {"group_id": group_id}]},
+            {
+                "$set": {
+                    "_id": group_id,
+                    "group_id": group_id,
+                    "title": title,
+                    "updated_at": datetime.now()
+                },
+                "$setOnInsert": {
+                    "created_at": datetime.now()
+                }
+            },
+            upsert=True
+        )
+        invalidate_cgc_cache()
+        return True
+    except Exception as e:
+        print(f"Error adding CGC group: {e}")
+        return False
+
+
+async def remove_cgc_group(group_id: Any) -> bool:
+    """Removes a connected group chat. Auto-reverts to 'pm' if no groups left."""
+    try:
+        query_conditions = []
+        try:
+            int_gid = int(group_id)
+            query_conditions.extend([{"group_id": int_gid}, {"_id": int_gid}])
+        except (ValueError, TypeError):
+            pass
+
+        str_gid = str(group_id)
+        query_conditions.extend([{"group_id": str_gid}, {"_id": str_gid}])
+        try:
+            from bson import ObjectId
+            if ObjectId.is_valid(str_gid):
+                query_conditions.append({"_id": ObjectId(str_gid)})
+        except Exception:
+            pass
+
+        res = await cgc_groups_collection.delete_one({"$or": query_conditions})
+        invalidate_cgc_cache()
+        count = await cgc_groups_collection.count_documents({})
+        if count == 0:
+            current_mode = await get_post_reply_mode()
+            if current_mode in ("cgc", "pm_cgc"):
+                await set_post_reply_mode("pm")
+        return res.deleted_count > 0
+    except Exception as e:
+        print(f"Error removing CGC group: {e}")
+        return False
+
+
+async def get_all_cgc_groups() -> list[dict]:
+    """Retrieves all connected group chats."""
+    try:
+        cursor = cgc_groups_collection.find().sort("created_at", -1)
+        return await cursor.to_list(length=None)
+    except Exception as e:
+        print(f"Error getting CGC groups: {e}")
+        return []
+
+
+async def is_cgc_group(group_id: int) -> bool:
+    """Checks if a group is in the connected group chats using high-speed O(1) set lookup."""
+    global _cgc_group_ids_cache
+    now = time.time()
+    if _cgc_group_ids_cache and (now - _cgc_group_ids_cache[1]) < _CACHE_TTL:
+        return int(group_id) in _cgc_group_ids_cache[0]
+
+    try:
+        cursor = cgc_groups_collection.find({}, {"group_id": 1, "_id": 1})
+        docs = await cursor.to_list(length=None)
+        id_set: set[int] = set()
+        for d in docs:
+            if "group_id" in d and isinstance(d["group_id"], int):
+                id_set.add(d["group_id"])
+            if "_id" in d and isinstance(d["_id"], int):
+                id_set.add(d["_id"])
+        _cgc_group_ids_cache = (id_set, now)
+        return int(group_id) in id_set
+    except Exception:
+        return False
+
+
+async def total_cgc_groups_count() -> int:
+    """Counts total connected group chats."""
+    try:
+        return await cgc_groups_collection.count_documents({})
+    except Exception:
+        return 0
+
