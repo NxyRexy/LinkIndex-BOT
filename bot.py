@@ -660,11 +660,37 @@ class Bot(Client):
 
             # 9. Non-critical restart notification
             try:
-                await self.send_message(
-                    chat_id=OWNER_ID,
-                    text="<b><blockquote>🤖 Bot Restarted</blockquote></b>",
-                    parse_mode=ParseMode.HTML,
-                )
+                import json
+                from pathlib import Path
+                restart_file = Path(".restart_notice.json")
+                if restart_file.exists():
+                    try:
+                        with open(restart_file, "r", encoding="utf-8") as rf:
+                            r_data = json.load(rf)
+                        r_chat = r_data.get("chat_id")
+                        r_msg_id = r_data.get("message_id")
+                        r_time = r_data.get("time", 0.0)
+                        diff = f"{time.time() - r_time:.2f}s" if r_time else "Instant"
+                        if r_chat and r_msg_id:
+                            await self.edit_message_text(
+                                chat_id=r_chat,
+                                message_id=r_msg_id,
+                                text=(
+                                    "<b><blockquote>✦ 𝗥𝗘𝗦𝗧𝗔𝗥𝗧𝗘𝗗</b></blockquote>\n"
+                                    f"<blockquote>◍ <b>Sᴛᴀᴛᴜs :</b> <code>Oɴʟɪɴᴇ</code>\n"
+                                    f"◍ <b>Rᴇsᴛᴀʀᴛ Tɪᴍᴇ :</b> <code>{diff}</code></blockquote>"
+                                ),
+                                parse_mode=ParseMode.HTML,
+                            )
+                    finally:
+                        if restart_file.exists():
+                            restart_file.unlink(missing_ok=True)
+                else:
+                    await self.send_message(
+                        chat_id=OWNER_ID,
+                        text="<b><blockquote>🤖 ʙᴏᴛ ʀᴇsᴛᴀʀᴛᴇᴅ</blockquote></b>",
+                        parse_mode=ParseMode.HTML,
+                    )
             except Exception as e:
                 self.LOGGER(__name__).warning(f"[lifecycle] Non-critical notify owner ({OWNER_ID}) failure: {e}")
 
