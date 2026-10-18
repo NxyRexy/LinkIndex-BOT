@@ -17,7 +17,7 @@
 
 ## 𝗢𝗩𝗘𝗥𝗩𝗜𝗘𝗪
 
-> sʜᴀᴅᴏᴡᴇᴅ ᴛᴏᴍʙ ɪs ᴀɴ ᴀᴅᴠᴀɴᴄᴇᴅ ᴀᴜᴛᴏᴍᴀᴛɪᴏɴ sʏsᴛᴇᴍ ᴅᴇsɪɢɴᴇᴅ ғᴏʀ sᴇᴄᴜʀᴇ ʟɪɴᴋ sʜᴀʀɪɴɢ, ᴄʜᴀɴɴᴇʟ ᴀᴜᴛᴏ-ʀᴇᴘʟʏ ᴏʀᴄʜᴇsᴛʀᴀᴛɪᴏɴ, ᴀɴᴅ ᴀɴᴛɪ-ʙʏᴘᴀss ғᴏʀᴄᴇ-sᴜʙsᴄʀɪᴘᴛɪᴏɴ ɢᴏᴠᴇʀɴᴀɴᴄᴇ. ɪᴛ ғᴇᴀᴛᴜʀᴇs ᴀ ʜɪɢʜ-ᴘᴇʀғᴏʀᴍᴀɴᴄᴇ ᴄᴏɴᴄᴜʀʀᴇɴᴄʏ ᴍᴏᴅᴇʟ sᴜᴘᴘᴏʀᴛɪɴɢ ʜᴜɴᴅʀᴇᴅs ᴏғ sɪᴍᴜʟᴛᴀɴᴇᴏᴜs ᴜsᴇʀs. ᴡɪᴛʜ ᴀᴛᴏᴍɪᴄ sᴛᴀᴛᴇ ᴍᴀɴᴀɢᴇᴍᴇɴᴛ, ᴅᴜʀᴀʙʟᴇ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ ᴡᴏʀᴋᴇʀs, ᴀɴᴅ ғᴀᴜʟᴛ-ᴛᴏʟᴇʀᴀɴᴛ ʙʀᴏᴀᴅᴄᴀsᴛɪɴɢ, ɪᴛ ᴇɴsᴜʀᴇs ᴅᴀᴛᴀ ɪɴᴛᴇɢʀɪᴛʏ ᴇᴠᴇɴ ᴜɴᴅᴇʀ ʜᴇᴀᴠʏ sᴇʀᴠᴇʀ ʟᴏᴀᴅ, ᴅᴇʟɪᴠᴇʀɪɴɢ ᴘᴏsᴛs ᴀɴᴅ ɪɴᴠɪᴛᴇ ʟɪɴᴋs ᴀᴛ ᴘᴇᴀᴋ ʙᴀɴᴅᴡɪᴅᴛʜ ᴡɪᴛʜ ᴘʀᴇᴄɪsᴇ ᴛɪᴍᴇʀ ᴇxᴘɪʀᴀᴛɪᴏɴs.
+> sʜᴀᴅᴏᴡᴇᴅ ᴛᴏᴍʙ ɪs ᴀɴ ᴀᴅᴠᴀɴᴄᴇᴅ ᴀᴜᴛᴏᴍᴀᴛɪᴏɴ sʏsᴛᴇᴍ ᴅᴇsɪɢɴᴇᴅ ғᴏʀ sᴇᴄᴜʀᴇ ʟɪɴᴋ sʜᴀʀɪɴɢ, ᴄʜᴀɴɴᴇʟ ᴀᴜᴛᴏ-ʀᴇᴘʟʏ ᴏʀᴄʜᴇsᴛʀᴀᴛɪᴏɴ, ᴀɴᴅ ғᴏʀᴄᴇ-sᴜʙsᴄʀɪᴘᴛɪᴏɴ ɢᴏᴠᴇʀɴᴀɴᴄᴇ. ɪᴛ ғᴇᴀᴛᴜʀᴇs ᴀ ʜɪɢʜ-ᴘᴇʀғᴏʀᴍᴀɴᴄᴇ ᴄᴏɴᴄᴜʀʀᴇɴᴄʏ ᴍᴏᴅᴇʟ sᴜᴘᴘᴏʀᴛɪɴɢ ʜᴜɴᴅʀᴇᴅs ᴏғ sɪᴍᴜʟᴛᴀɴᴇᴏᴜs ᴜsᴇʀs. ᴡɪᴛʜ ᴀᴛᴏᴍɪᴄ sᴛᴀᴛᴇ ᴍᴀɴᴀɢᴇᴍᴇɴᴛ, ᴅᴜʀᴀʙʟᴇ ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇ ᴡᴏʀᴋᴇʀs, ᴀɴᴅ ғᴀᴜʟᴛ-ᴛᴏʟᴇʀᴀɴᴛ ʙʀᴏᴀᴅᴄᴀsᴛɪɴɢ, ɪᴛ ᴇɴsᴜʀᴇs ᴅᴀᴛᴀ ɪɴᴛᴇɢʀɪᴛʏ ᴇᴠᴇɴ ᴜɴᴅᴇʀ ʜᴇᴀᴠʏ sᴇʀᴠᴇʀ ʟᴏᴀᴅ, ᴅᴇʟɪᴠᴇʀɪɴɢ ᴘᴏsᴛs ᴀɴᴅ ɪɴᴠɪᴛᴇ ʟɪɴᴋs ᴀᴛ ᴘᴇᴀᴋ ʙᴀɴᴅᴡɪᴅᴛʜ ᴡɪᴛʜ ᴘʀᴇᴄɪsᴇ ᴛɪᴍᴇʀ ᴇxᴘɪʀᴀᴛɪᴏɴs.
 
 ## 𝗔𝗥𝗖𝗛𝗜𝗧𝗘𝗖𝗧𝗨𝗥𝗘
 
@@ -100,9 +100,11 @@ WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss s�
 
 # --- Admin Delegation & Diagnostics ---
 /stats              - System metrics (CPU, RAM, DB ping, uptime) [aliases: /system, /systerm]
+/restart            - Cleanly restart bot services [alias: /reboot]
+/ping               - Check Telegram API response latency
 /addadmin <id>      - Grant admin privileges to a user [alias: /add_admin]
 /removeadmin <id>   - Revoke admin privileges [aliases: /remadmin, /deladmin, /remove_admin]
-/adminslist         - List all registered bot administrators [aliases: /adminlist, /admins, /admins_list]
+/adminlist         - List all registered bot administrators [aliases: /adminlist, /admins, /admins_list]
 /metrics            - Real-time operational & memory telemetry
 ```
 
