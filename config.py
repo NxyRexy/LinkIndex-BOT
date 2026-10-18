@@ -44,9 +44,6 @@ ABOUT_TXT: str = (
 )
 
 #--- ---- ---- --- --- --- - -- -  - - - - - - - - - - - --  - -
-# Default
-BOT_STATS_TEXT = "<b>BOT UPTIME</b>\n{uptime}"
-USER_REPLY_TEXT = "ғᴜᴄᴋ ʏᴏᴜ, ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴍʏ ᴍᴀsᴛᴇʀ. ɢᴏ ᴀᴡᴀʏ, ʙɪᴛᴄʜ !"
 
 # Logging
 LOG_FILE_NAME = "links-sharingbot.txt"
