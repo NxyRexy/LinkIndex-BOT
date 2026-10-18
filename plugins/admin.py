@@ -131,7 +131,7 @@ class AdminSession:
 #  | 2. GLOBAL STATE, CONSTANTS & CONCURRENCY CONTROLS |
 # ═══════════════════════════════════════════════════════════
 
-ADMIN_LIST_PHOTO = "https://kappa.lol/QD0Fwt"
+ADMIN_LIST_PHOTO = "https://iili.io/nwKt511.jpg"
 ITEMS_PER_PAGE = 5
 
 admin_action_sem = asyncio.Semaphore(5)
@@ -1303,39 +1303,6 @@ addadmin = add_admin_cmd
 removeadmin = remove_admin_cmd
 
 
-@Client.on_message(filters.command("check_channels") & _admin_or_sudo_filter())
-async def check_channels_cmd(client: Client, m: Message) -> None:
-    temp = await m.reply("<b><i>ᴘʀᴏᴄᴇssɪɴɢ…</i></b>")
-    try:
-        report_lines = [
-            "<b><blockquote>✦ 𝗖𝗛𝗔𝗡𝗡𝗘𝗟 𝗗𝗜𝗔𝗚𝗡𝗢𝗦𝗧𝗜𝗖𝗦</b></blockquote>\n"
-        ]
-        for label, cid in [("Database Channel", DATABASE_CHANNEL)]:
-            try:
-                chat = await client.get_chat(cid)
-                status_text = "Accessible"
-                title = html.escape(getattr(chat, "title", "Unknown") or "Unknown")
-                chat_type = html.escape(str(getattr(chat, "type", "Unknown")).replace("ChatType.", ""))
-            except PeerIdInvalid:
-                status_text = "PeerIdInvalid"
-                title = "<i>Cannot resolve peer</i>"
-                chat_type = "Unknown"
-            except Exception as e:
-                status_text = html.escape(str(e)[:25])
-                title = "<i>Error</i>"
-                chat_type = "Unknown"
-
-            report_lines.append(
-                f"<blockquote>◍ <b>{label} :</b> <code>{cid}</code>\n"
-                f"›› <b>Sᴛᴀᴛᴜs :</b> {status_text}\n"
-                f"›› <b>Tɪᴛʟᴇ :</b> {title}\n"
-                f"›› <b>Tʏᴘᴇ :</b> {chat_type}</blockquote>\n"
-            )
-
-        await safe_edit(temp, "".join(report_lines), reply_markup=close_btn())
-    except Exception as e:
-        await respond_with_error(temp, f"Channel check error: {str(e)[:150]}")
-
 
 @Client.on_message(filters.command(["metrics"]) & _admin_or_sudo_filter())
 async def show_metrics_cmd(_: Client, m: Message) -> None:
@@ -1621,4 +1588,3 @@ __all__ = [
     "init",
     "shutdown",
 ]
-
