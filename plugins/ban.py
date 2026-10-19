@@ -44,7 +44,7 @@ from pyrogram.types import (
 )
 
 from config import Config
-from helper.database import SHADOWEDTOMB
+from database.database import SHADOWEDTOMB
 from plugins.admin import (
     admin_svc,
     _admin_or_sudo_filter,
