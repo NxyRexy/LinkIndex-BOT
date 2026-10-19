@@ -128,7 +128,7 @@ class RequirementPolicy:
     """Configurable policy engine governing membership evaluations."""
     allow_pending_request: bool = True      # In request mode, a pending join request grants access
     on_temporary_error: str = "retry"       # "retry", "deny", "allow"
-    on_inaccessible_channel: str = "deny"   # "deny", "ignore" (deny prevents fail-open security bypasses)
+    on_inaccessible_channel: str = "ignore" # "ignore" bypasses channels where bot is not admin or channel is inaccessible
     owner_bypass: bool = False              # Enforce true subscription checks for all users (including owner testing)
     max_error_retries: int = 1
 
@@ -1216,10 +1216,7 @@ async def evaluate_user_access(
         elif res == VerificationResult.TEMPORARY_ERROR:
             temp_errs.append(cid)
         elif res in (VerificationResult.CHANNEL_INACCESSIBLE, VerificationResult.BOT_NO_ACCESS):
-            if policy.on_inaccessible_channel == "ignore":
-                satisfied.append(cid)
-            else:
-                missing.append(cid)
+            satisfied.append(cid)
         else:
             missing.append(cid)
 
@@ -1246,10 +1243,7 @@ async def evaluate_user_access(
             elif res == VerificationResult.TEMPORARY_ERROR:
                 still_failing.append(cid)
             elif res in (VerificationResult.CHANNEL_INACCESSIBLE, VerificationResult.BOT_NO_ACCESS):
-                if policy.on_inaccessible_channel == "ignore":
-                    satisfied.append(cid)
-                else:
-                    missing.append(cid)
+                satisfied.append(cid)
             else:
                 missing.append(cid)
         temp_errs = still_failing
@@ -1638,12 +1632,26 @@ class FsubService:
 
         try:
             buttons = await build_fsub_buttons(client, channels, req_mode, user_session)
+            channel_btns = [
+                row for row in buttons
+                if any(getattr(btn, "url", None) for btn in row)
+            ]
+            if not channel_btns:
+                logger.info(f"[fsub.ui] No valid channel buttons could be generated for user {effective_user_id}; bypassing fsub.")
+                await session_engine.invalidate(user_session.session_id)
+                if payload:
+                    from plugins.start import process_start_payload
+                    return await process_start_payload(client, message.chat.id, message.from_user, payload)
+                else:
+                    from plugins.start import send_start_panel
+                    return await send_start_panel(client, message.chat.id, message.from_user)
+
             await render_fsub_ui(
                 client,
                 message,
                 buttons,
-                total_channels=len(all_channels),
-                missing_count=len(channels),
+                total_channels=len(channel_btns),
+                missing_count=len(channel_btns),
                 user_id=effective_user_id,
             )
         except Exception:
@@ -1951,12 +1959,12 @@ async def add_fsub_cmd(bot: Client, m: Message) -> None:
                 invalid.append(f"{cid} ({val_res.error or 'Inaccessible'})")
                 continue
 
-            glob_mode = await fsub_svc.get_request_fsub()
-            is_public = bool(val_res.username)
-            needs_invite = glob_mode or (not is_public)
-            if needs_invite and not val_res.can_invite:
-                reason = "Request mode requires invite-creation rights" if glob_mode else "Private channel requires invite rights"
-                invalid.append(f"{cid} ({reason})")
+            if val_res.bot_status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+                invalid.append(f"{cid} (Bot is not an administrator in this channel)")
+                continue
+
+            if not val_res.can_invite:
+                invalid.append(f"{cid} (Bot lacks invite-creation rights in this channel)")
                 continue
 
             try:
@@ -2490,18 +2498,37 @@ async def _handle_cb_user_check(
         )
 
     buttons = await build_fsub_buttons(client, missing, req_mode, session)
+    channel_btns = [
+        row for row in buttons
+        if any(getattr(btn, "url", None) for btn in row)
+    ]
+    if not channel_btns:
+        if session:
+            await session_engine.invalidate(session.session_id)
+        await q.answer("✓ Access granted!", show_alert=False)
+        try:
+            await q.message.delete()
+        except Exception:
+            pass
+        if payload:
+            from plugins.start import process_start_payload
+            return await process_start_payload(client, q.message.chat.id, q.from_user, payload)
+        else:
+            from plugins.start import send_start_panel
+            return await send_start_panel(client, q.message.chat.id, q.from_user)
+
     markup = InlineKeyboardMarkup(buttons)
 
     caption = (
         f"<blockquote><b>◈ Hᴇʏ</b> {q.from_user.mention} × </blockquote>\n\n"
         f"›› <b>Sᴛᴀᴛᴜs</b> ▹ 🔴 Nᴏᴛ Sᴜʙsᴄʀɪʙᴇᴅ\n"
-        f"›› <b>Cʜᴀɴɴᴇʟs</b> ▹ {len(channels) - len(missing)}/{len(channels)}\n"
-        f"›› <b>Rᴇᴍᴀɪɴɪɴɢ</b> ▹ {len(missing)} Cʜᴀɴɴᴇʟ(s)\n\n"
+        f"›› <b>Cʜᴀɴɴᴇʟs</b> ▹ 0/{len(channel_btns)}\n"
+        f"›› <b>Rᴇᴍᴀɪɴɪɴɢ</b> ▹ {len(channel_btns)} Cʜᴀɴɴᴇʟ(s)\n\n"
         f"<b><blockquote>‼️ ʟᴏᴏᴋs ʟɪᴋᴇ ʏᴏᴜ ʜᴀᴠᴇɴ'ᴛ sᴜʙsᴄʀɪʙᴇᴅ ʏᴇᴛ, ᴊᴏɪɴ ᴛʜᴇ ʀᴇǫᴜɪʀᴇᴅ ᴄʜᴀɴɴᴇʟ ʙᴇʟᴏᴡ ᴛᴏ ɢᴇᴛ ᴀᴄᴄᴇss ᴀɴᴅ ᴄʜᴇᴄᴋ ᴀɢᴀɪɴ.</b></blockquote>"
     )
 
     await q.answer(
-        f"ⓘ Yᴏᴜ sᴛɪʟʟ ɴᴇᴇᴅ ᴛᴏ ᴊᴏɪɴ {len(missing)} ᴄʜᴀɴɴᴇʟ(s)!",
+        f"ⓘ Yᴏᴜ sᴛɪʟʟ ɴᴇᴇᴅ ᴛᴏ ᴊᴏɪɴ {len(channel_btns)} ᴄʜᴀɴɴᴇʟ(s)!",
         show_alert=True,
     )
     await safe_edit(q.message, caption, reply_markup=markup)
