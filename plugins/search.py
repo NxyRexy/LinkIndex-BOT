@@ -35,7 +35,7 @@ from plugins.managepost import safe_edit_panel, NO_PREVIEW
 
 logger = logging.getLogger(__name__)
 
-SEARCH_PIC = "https://iili.io/nwKpjn4.jpg"
+SEARCH_PIC = "https://kappa.lol/ndl5VO"
 SEARCH_PAGE_SIZE = 6
 SESSION_TTL_SEC = 3600.0  # 1 hour sliding TTL cache
 MAX_SESSIONS = 1000
@@ -847,7 +847,7 @@ async def cb_idx_search_prompt(client: Bot, callback_query: CallbackQuery):
         "<blockquote>◍ <b>ɪɴᴛᴇʀᴀᴄᴛɪᴠᴇ ᴍᴏᴅᴇ:</b> sᴇɴᴅ ᴀɴʏ ᴛɪᴛʟᴇ ᴏʀ ᴋᴇʏᴡᴏʀᴅ ɴᴏᴡ ɪɴ ᴄʜᴀᴛ!</blockquote>"
     )
     markup = InlineKeyboardMarkup([
-        [InlineKeyboardButton("‹‹ ʙᴀᴄᴋ ᴛᴏ ɪɴᴅᴇ𝗫", callback_data="idx_cats", style=ButtonStyle.PRIMARY)],
+        [InlineKeyboardButton("ʙᴀᴄᴋ", callback_data="idx_cats", style=ButtonStyle.PRIMARY)],
         [InlineKeyboardButton("Cʟᴏsᴇ", callback_data="close_str", style=ButtonStyle.DANGER)]
     ])
     await safe_edit_panel(callback_query.message, caption, markup)
