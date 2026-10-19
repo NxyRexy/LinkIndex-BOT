@@ -33,7 +33,8 @@ from database.database import (
     rename_category,
     delete_category,
     total_categories_count,
-    is_admin
+    is_admin,
+    get_post_media
 )
 from plugins.managepost import (
     parse_buttons,
@@ -41,7 +42,8 @@ from plugins.managepost import (
     safe_edit_panel,
     NO_PREVIEW,
     MANAGE_POST_PIC,
-    PAGE_SIZE
+    PAGE_SIZE,
+    send_post_photo_safely
 )
 
 logger = logging.getLogger(__name__)
@@ -88,6 +90,7 @@ def build_categories_keyboard(categories: List[dict], page: int = 0) -> InlineKe
         ])
 
     keyboard.append([
+        InlineKeyboardButton("sᴇᴀʀᴄʜ", callback_data="idx_search_prompt", style=ButtonStyle.PRIMARY),
         InlineKeyboardButton("Cʟᴏsᴇ", callback_data="close_str", style=ButtonStyle.DANGER)
     ])
     return InlineKeyboardMarkup(keyboard)
@@ -423,12 +426,8 @@ async def cb_delcat_no(client: Bot, callback_query: CallbackQuery):
 # PUBLIC INDEX COMMAND & CALLBACKS
 # ==============================================================================
 
-@Bot.on_message(filters.command('index'))
-async def index_command(client: Bot, message: Message):
-    """
-    Public index command accessible to all users.
-    Displays categories first.
-    """
+async def send_index_panel(client: Client, chat_id: int | str) -> Optional[Message]:
+    """Renders and sends the public index categories panel."""
     categories = await get_all_categories()
     total_posts = await total_indexed_posts_count()
 
@@ -452,26 +451,63 @@ async def index_command(client: Bot, message: Message):
         markup = build_categories_keyboard(categories)
 
     try:
-        await message.reply_photo(
+        return await client.send_photo(
+            chat_id=chat_id,
             photo=INDEX_PIC,
             caption=caption,
             reply_markup=markup,
             parse_mode=ParseMode.HTML
         )
     except Exception as e:
-        logger.warning(f"[index] reply_photo failed ({e}), falling back to text")
-        await message.reply(
-            caption,
+        logger.warning(f"[index] send_photo failed ({e}), falling back to text")
+        return await client.send_message(
+            chat_id=chat_id,
+            text=caption,
             reply_markup=markup,
             parse_mode=ParseMode.HTML,
             link_preview_options=NO_PREVIEW
         )
 
 
+@Bot.on_message(filters.command('index'))
+async def index_command(client: Bot, message: Message):
+    """
+    Public index command accessible to all users.
+    Enforces force-subscription gating before granting directory access.
+    """
+    user_id = message.from_user.id if message.from_user else None
+    if user_id:
+        from plugins.fsub import fsub_svc
+        decision = await fsub_svc.check_access(client, user_id)
+        if decision.outcome.name != "ALLOW":
+            return await fsub_svc.render_not_joined(
+                client,
+                message,
+                decision=decision,
+                action_data={"command": "index"}
+            )
+
+    await send_index_panel(client, message.chat.id)
+
+
 @Bot.on_callback_query(filters.regex(r"^(?:idx_cats(?::(\d+))?|idx_alpha)$"))
 async def cb_idx_cats(client: Bot, callback_query: CallbackQuery):
     """Returns to the categories view with pagination support."""
     match = callback_query.matches[0]
+    user_id = callback_query.from_user.id if callback_query.from_user else None
+    if user_id:
+        from plugins.fsub import fsub_svc
+        decision = await fsub_svc.check_access(client, user_id)
+        if decision.outcome.name != "ALLOW":
+            await callback_query.answer("ⓘ ʏᴏᴜ ᴍᴜsᴛ sᴜʙsᴄʀɪʙᴇ ᴛᴏ ᴏᴜʀ ᴄʜᴀɴɴᴇʟs ғɪʀsᴛ!", show_alert=True)
+            return await fsub_svc.render_not_joined(
+                client,
+                callback_query.message,
+                user_id=user_id,
+                decision=decision,
+                action_data={"command": "index"}
+            )
+
     page_str = match.group(1) if match.groups() else None
     page = int(page_str) if page_str else 0
 
@@ -505,6 +541,20 @@ async def cb_idx_cats(client: Bot, callback_query: CallbackQuery):
 async def cb_idx_cat(client: Bot, callback_query: CallbackQuery):
     """Opens the alphabet grid for a specific category."""
     cat_id = callback_query.matches[0].group(1)
+    user_id = callback_query.from_user.id if callback_query.from_user else None
+    if user_id:
+        from plugins.fsub import fsub_svc
+        decision = await fsub_svc.check_access(client, user_id)
+        if decision.outcome.name != "ALLOW":
+            await callback_query.answer("ⓘ ʏᴏᴜ ᴍᴜsᴛ sᴜʙsᴄʀɪʙᴇ ᴛᴏ ᴏᴜʀ ᴄʜᴀɴɴᴇʟs ғɪʀsᴛ!", show_alert=True)
+            return await fsub_svc.render_not_joined(
+                client,
+                callback_query.message,
+                user_id=user_id,
+                decision=decision,
+                action_data={"command": "index"}
+            )
+
     cat = await get_category(cat_id)
     cat_name = cat["name"] if cat else cat_id.capitalize()
     total_posts = await total_indexed_posts_count(category_id=cat_id)
@@ -526,6 +576,20 @@ async def cb_idx_letter(client: Bot, callback_query: CallbackQuery):
     cat_id = callback_query.matches[0].group(1)
     letter = callback_query.matches[0].group(2)
     page = int(callback_query.matches[0].group(3))
+
+    user_id = callback_query.from_user.id if callback_query.from_user else None
+    if user_id:
+        from plugins.fsub import fsub_svc
+        decision = await fsub_svc.check_access(client, user_id)
+        if decision.outcome.name != "ALLOW":
+            await callback_query.answer("ⓘ ʏᴏᴜ ᴍᴜsᴛ sᴜʙsᴄʀɪʙᴇ ᴛᴏ ᴏᴜʀ ᴄʜᴀɴɴᴇʟs ғɪʀsᴛ!", show_alert=True)
+            return await fsub_svc.render_not_joined(
+                client,
+                callback_query.message,
+                user_id=user_id,
+                decision=decision,
+                action_data={"command": "index"}
+            )
 
     cat = await get_category(cat_id)
     cat_name = cat["name"] if cat else cat_id.capitalize()
@@ -599,6 +663,19 @@ async def cb_idx_noop(client: Bot, callback_query: CallbackQuery):
 async def cb_idx_send(client: Bot, callback_query: CallbackQuery):
     """Sends the requested indexed post to the user and manages auto-delete with 6s rate limiting."""
     user_id = callback_query.from_user.id if callback_query.from_user else 0
+    if user_id:
+        from plugins.fsub import fsub_svc
+        decision = await fsub_svc.check_access(client, user_id)
+        if decision.outcome.name != "ALLOW":
+            await callback_query.answer("ⓘ ʏᴏᴜ ᴍᴜsᴛ sᴜʙsᴄʀɪʙᴇ ᴛᴏ ᴏᴜʀ ᴄʜᴀɴɴᴇʟs ғɪʀsᴛ!", show_alert=True)
+            return await fsub_svc.render_not_joined(
+                client,
+                callback_query.message,
+                user_id=user_id,
+                decision=decision,
+                action_data={"command": "index"}
+            )
+
     now = time.time()
     last_sent = _user_send_cooldowns.get(user_id, 0.0)
     elapsed = now - last_sent
@@ -611,8 +688,7 @@ async def cb_idx_send(client: Bot, callback_query: CallbackQuery):
 
     post_id = callback_query.matches[0].group(1)
     post = await get_managed_post(post_id)
-    is_indexed = (post.get("indexed", False) or bool(post.get("category"))) if post else False
-    if not post or not is_indexed:
+    if not post:
         return await callback_query.answer("ⓘ ᴘᴏsᴛ ɴᴏ ʟᴏɴɢᴇʀ ᴀᴠᴀɪʟᴀʙʟᴇ!", show_alert=True)
 
     _user_send_cooldowns[user_id] = now
@@ -624,7 +700,8 @@ async def cb_idx_send(client: Bot, callback_query: CallbackQuery):
     text = post.get("text")
     buttons_markup, _ = parse_buttons(post.get("buttons"), post["_id"])
 
-    if not pic and not text:
+    has_pic = bool(pic or await get_post_media(post["_id"]))
+    if not has_pic and not text:
         return await callback_query.answer("ⓘ ᴛʜɪs ᴘᴏsᴛ ʜᴀs ɴᴏ ᴄᴏɴᴛᴇɴᴛ ᴄᴏɴғɪɢᴜʀᴇᴅ ʏᴇᴛ!", show_alert=True)
 
     chat_id = callback_query.message.chat.id
@@ -636,25 +713,23 @@ async def cb_idx_send(client: Bot, callback_query: CallbackQuery):
 
     sent_msg = None
     try:
-        if pic:
-            try:
-                sent_msg = await client.send_photo(
+        if has_pic:
+            sent_msg = await send_post_photo_safely(
+                client=client,
+                chat_id=chat_id,
+                post=post,
+                caption=text or "",
+                reply_markup=buttons_markup,
+                parse_mode=ParseMode.HTML
+            )
+            if not sent_msg and text:
+                sent_msg = await client.send_message(
                     chat_id=chat_id,
-                    photo=pic,
-                    caption=text or "",
+                    text=text,
                     reply_markup=buttons_markup,
-                    parse_mode=ParseMode.HTML
+                    parse_mode=ParseMode.HTML,
+                    link_preview_options=NO_PREVIEW
                 )
-            except Exception as e:
-                logger.error(f"[index] send_photo failed: {e}")
-                if text:
-                    sent_msg = await client.send_message(
-                        chat_id=chat_id,
-                        text=text,
-                        reply_markup=buttons_markup,
-                        parse_mode=ParseMode.HTML,
-                        link_preview_options=NO_PREVIEW
-                    )
         elif text:
             sent_msg = await client.send_message(
                 chat_id=chat_id,
