@@ -29,14 +29,7 @@ from pyrogram.types import (
 )
 
 from config import Config
-
-try:
-    from database.database import SHADOWEDTOMB as db
-except ImportError:
-    try:
-        from helper.database import SHADOWEDTOMB as db
-    except ImportError:
-        db = None
+from database.database import SHADOWEDTOMB as db
 
 try:
     from plugins.admin import admin_svc, _on_cooldown, _admin_or_sudo_filter
