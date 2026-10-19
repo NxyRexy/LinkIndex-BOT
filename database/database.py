@@ -1,25 +1,4 @@
-"""
-DATABASE LAYER MODERNIZATION
-============================
-High-concurrency, resilient, and observable MongoDB layer for LinkShare.
 
-Section Order:
-A. Module docstring, goals, and public API architecture.
-B. Imports, type aliases, constants, and config validation.
-C. Mongo client lifecycle and centralized collection registry.
-D. Shared helpers: UTC clock, ID validation, structured logging.
-E. Index definitions and idempotent ensure_indexes().
-F. Schema-version metadata and audit helpers.
-G. User profile and moderation repository.
-H. Admin repository.
-I. Channel and invite-link repository.
-J. Force-subscription repository (Rexy).
-K. Managed-post and auto-reply repository.
-L. Post settings and connected-group repository (CGC).
-M. Broadcast checkpoint & ledger repository.
-N. Durable auto-delete queue and resilient worker lifecycle.
-O. Diagnostics, shutdown, and backward-compatibility facades (SHADOWEDTOMB).
-"""
 
 from __future__ import annotations
 
@@ -853,6 +832,11 @@ def invalidate_auto_reply_cache() -> None:
 def invalidate_indexed_posts_cache() -> None:
     global _indexed_posts_cache
     _indexed_posts_cache = None
+    try:
+        from plugins.search import invalidate_search_cache
+        invalidate_search_cache()
+    except Exception:
+        pass
 
 
 async def create_or_get_managed_post(name: str) -> dict:
@@ -947,6 +931,14 @@ async def get_post_media(post_id: str) -> Optional[bytes]:
         return None
     doc = await post_media_collection.find_one({"_id": post_id})
     return doc.get("data") if doc else None
+
+
+async def has_post_media(post_id: str) -> bool:
+    """Checks whether binary media exists for a post without retrieving full binary payload."""
+    if not post_id:
+        return False
+    doc = await post_media_collection.find_one({"_id": post_id}, {"_id": 1})
+    return bool(doc)
 
 
 async def delete_post_media(post_id: str) -> bool:
