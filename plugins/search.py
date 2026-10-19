@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import html
 import logging
 import re
 import time
@@ -21,13 +23,11 @@ from pyrogram.types import (
     InlineQuery,
     InlineQueryResultArticle,
     InputTextMessageContent,
-    LinkPreviewOptions
 )
 
 from bot import Bot
 from database.database import (
     get_all_managed_posts,
-    get_managed_post,
     total_indexed_posts_count
 )
 from plugins.managepost import safe_edit_panel, NO_PREVIEW
@@ -36,37 +36,118 @@ logger = logging.getLogger(__name__)
 
 SEARCH_PIC = "https://iili.io/nwKpjn4.jpg"
 SEARCH_PAGE_SIZE = 6
-SESSION_TTL_SEC = 3600.0  # 1 hour cache
+SESSION_TTL_SEC = 3600.0  # 1 hour sliding TTL cache
+MAX_SESSIONS = 1000
+MAX_QUERY_LEN = 100
+POSTS_CACHE_TTL = 15.0   # 15s cache to eliminate duplicate DB scans across concurrent searches
 
-# In-memory search session cache: search_id -> {"query": str, "posts": List[dict], "sort": str, "ts": float}
+# In-memory search session cache: search_id -> {"query": str, "scored": List[Tuple[float, dict]], "posts": List[dict], "sort": str, "ts": float, "last_active": float}
 _search_sessions: Dict[str, Dict[str, Any]] = {}
 
 # Active DM search wizard states: user_id -> {"expires_at": float}
 _search_user_states: Dict[int, Dict[str, Any]] = {}
 
-
-def _cleanup_old_sessions():
-    """Removes search sessions older than 1 hour to keep memory bounded."""
-    now = time.time()
-    if len(_search_sessions) > 500:
-        expired = [sid for sid, data in _search_sessions.items() if now - data.get("ts", 0) > SESSION_TTL_SEC]
-        for sid in expired:
-            _search_sessions.pop(sid, None)
-
-    if len(_search_user_states) > 500:
-        expired_users = [uid for uid, data in _search_user_states.items() if now > data.get("expires_at", 0)]
-        for uid in expired_users:
-            _search_user_states.pop(uid, None)
+# Lightweight posts cache to avoid repeated full-table scans
+_posts_cache: Optional[Tuple[List[dict], float]] = None
+_posts_cache_lock = asyncio.Lock()
 
 
 # ==============================================================================
-# ADVANCED DAMERAU-LEVENSHTEIN FUZZY MATCHING ENGINE
+# CACHING & SESSION LIFE-CYCLE ENGINE
+# ==============================================================================
+
+async def get_searchable_posts() -> List[dict]:
+    """Retrieves all managed posts with lightweight TTL single-flight caching."""
+    global _posts_cache
+    now = time.time()
+    if _posts_cache and (now - _posts_cache[1]) < POSTS_CACHE_TTL:
+        return _posts_cache[0]
+
+    async with _posts_cache_lock:
+        if _posts_cache and (now - _posts_cache[1]) < POSTS_CACHE_TTL:
+            return _posts_cache[0]
+        try:
+            posts = await get_all_managed_posts()
+            _posts_cache = (posts, now)
+            return posts
+        except Exception as e:
+            logger.error(f"[search] Failed to fetch searchable posts: {e}")
+            return _posts_cache[0] if _posts_cache else []
+
+
+def invalidate_search_cache() -> None:
+    """Invalidates the in-memory posts cache when posts are modified."""
+    global _posts_cache
+    _posts_cache = None
+
+
+def _cleanup_expired_sessions() -> None:
+    """Purges expired search sessions and DM wizard states, with LRU eviction."""
+    now = time.time()
+    expired_sids = [
+        sid for sid, data in _search_sessions.items()
+        if (now - data.get("last_active", data.get("ts", 0))) > SESSION_TTL_SEC
+    ]
+    for sid in expired_sids:
+        _search_sessions.pop(sid, None)
+
+    expired_uids = [
+        uid for uid, data in _search_user_states.items()
+        if now > data.get("expires_at", 0)
+    ]
+    for uid in expired_uids:
+        _search_user_states.pop(uid, None)
+
+    # LRU eviction if active sessions still exceed maximum capacity
+    if len(_search_sessions) > MAX_SESSIONS:
+        sorted_sids = sorted(
+            _search_sessions.keys(),
+            key=lambda k: _search_sessions[k].get("last_active", 0)
+        )
+        for sid in sorted_sids[:int(MAX_SESSIONS * 0.2)]:
+            _search_sessions.pop(sid, None)
+
+
+def get_session(search_id: str) -> Optional[Dict[str, Any]]:
+    """Retrieves an active search session, validating TTL and updating last_active."""
+    session = _search_sessions.get(search_id)
+    if not session:
+        return None
+    now = time.time()
+    if (now - session.get("last_active", session.get("ts", 0))) > SESSION_TTL_SEC:
+        _search_sessions.pop(search_id, None)
+        return None
+    session["last_active"] = now
+    return session
+
+
+def _post_timestamp(post: dict) -> float:
+    """Extracts a reliable, comparable Unix timestamp from post record."""
+    cat = post.get("created_at")
+    if isinstance(cat, (int, float)):
+        return float(cat)
+    if hasattr(cat, "timestamp"):
+        try:
+            return cat.timestamp()
+        except Exception:
+            pass
+    oid = post.get("_id")
+    if hasattr(oid, "generation_time"):
+        try:
+            return oid.generation_time.timestamp()
+        except Exception:
+            pass
+    return 0.0
+
+
+# ==============================================================================
+# OPTIMIZED DAMERAU-LEVENSHTEIN & RELEVANCE ENGINE
 # ==============================================================================
 
 def damerau_levenshtein_ratio(s1: str, s2: str) -> float:
     """
     Computes Damerau-Levenshtein similarity ratio (0.0 to 1.0) with transposition support.
-    Ultra-fast dynamic programming matrix.
+    Uses 2D array representation for optimal speed and minimal memory allocations.
     """
     s1, s2 = s1.lower(), s2.lower()
     if s1 == s2:
@@ -75,32 +156,36 @@ def damerau_levenshtein_ratio(s1: str, s2: str) -> float:
     if not len1 or not len2:
         return 0.0
 
-    d: Dict[Tuple[int, int], int] = {}
-    for i in range(-1, len1 + 1):
-        d[(i, -1)] = i + 1
-    for j in range(-1, len2 + 1):
-        d[(-1, j)] = j + 1
+    max_dist = len1 + len2
+    d = [[0] * (len2 + 2) for _ in range(len1 + 2)]
+    d[0][0] = max_dist
+    for i in range(len1 + 1):
+        d[i + 1][0] = max_dist
+        d[i + 1][1] = i
+    for j in range(len2 + 1):
+        d[0][j + 1] = max_dist
+        d[1][j + 1] = j
 
-    for i in range(len1):
-        for j in range(len2):
-            cost = 0 if s1[i] == s2[j] else 1
-            d[(i, j)] = min(
-                d[(i - 1, j)] + 1,        # deletion
-                d[(i, j - 1)] + 1,        # insertion
-                d[(i - 1, j - 1)] + cost  # substitution
+    for i in range(1, len1 + 1):
+        for j in range(1, len2 + 1):
+            cost = 0 if s1[i - 1] == s2[j - 1] else 1
+            d[i + 1][j + 1] = min(
+                d[i][j + 1] + 1,        # deletion
+                d[i + 1][j] + 1,        # insertion
+                d[i][j] + cost          # substitution
             )
-            if i and j and s1[i] == s2[j - 1] and s1[i - 1] == s2[j]:
-                d[(i, j)] = min(d[(i, j)], d[(i - 2, j - 2)] + cost)  # transposition
+            if i > 1 and j > 1 and s1[i - 1] == s2[j - 2] and s1[i - 2] == s2[j - 1]:
+                d[i + 1][j + 1] = min(d[i + 1][j + 1], d[i - 1][j - 1] + cost)  # transposition
 
-    dist = d[(len1 - 1, len2 - 1)]
-    return 1.0 - (dist / max(len1, len2))
+    dist = d[len1 + 1][len2 + 1]
+    return max(0.0, 1.0 - (dist / max(len1, len2)))
 
 
 def calculate_relevance(query: str, post: dict) -> float:
     """
     Calculates multi-tier match relevance score (0.0 to 1000.0) for a post.
-    Enforces word-boundaries and exact token matching so short queries
-    like 'hi' never match internal substrings inside words like 'hides'.
+    Strictly enforces word boundaries to prevent short queries like 'hi' from
+    falsely matching internal substrings inside words like 'hides'.
     """
     title = unicodedata.normalize('NFKD', str(post.get("index_title") or post.get("name") or "")).lower().strip()
     name = unicodedata.normalize('NFKD', str(post.get("name") or "")).lower().strip()
@@ -114,7 +199,7 @@ def calculate_relevance(query: str, post: dict) -> float:
     if q == title or q == name:
         return 1000.0
 
-    # 2. Whole title starts with query phrase (e.g. "alya" starts "Alya Sometimes...")
+    # 2. Whole title starts with query phrase
     if title.startswith(q) or name.startswith(q):
         return 850.0
 
@@ -138,23 +223,25 @@ def calculate_relevance(query: str, post: dict) -> float:
             # Prefix match allowed ONLY for tokens of at least 3 letters
             matched += 1
         elif len(qw) >= 4:
-            # Fuzzy typo tolerance for words with 4+ letters (e.g. "rusian" -> "russian", "alay" -> "alya")
+            # Fuzzy typo tolerance for words with 4+ letters
             best_fuzzy = max((damerau_levenshtein_ratio(qw, pw) for pw in post_words), default=0.0)
             if best_fuzzy >= 0.75:
                 matched += 1
                 fuzzy_matches += 1
 
     if matched == len(q_words):
-        # All query words matched!
+        # All query words matched
         base_score = 550.0 if fuzzy_matches == 0 else 450.0
         return base_score + (len(q_words) * 20.0)
     elif len(q_words) > 1 and (matched / len(q_words)) >= 0.5:
         # Partial multi-word match
         return 300.0 * (matched / len(q_words))
 
-    # 5. Category exact or prefix match
-    if q == cat or (len(q) >= 3 and cat.startswith(q)):
+    # 5. Category exact or prefix match (strictly requiring >= 3 chars for prefix)
+    if q == cat:
         return 150.0
+    elif len(q) >= 3 and cat.startswith(q):
+        return 120.0
 
     return 0.0
 
@@ -162,26 +249,41 @@ def calculate_relevance(query: str, post: dict) -> float:
 def find_fuzzy_suggestion(query: str, posts: List[dict]) -> Tuple[Optional[dict], float]:
     """
     Finds the closest fuzzy match suggestion when 0 direct matches are found.
-    Allows typo auto-suggestions like 'alay' -> 'Alya Sometimes Hides Her feelings in Russian'.
+    Uses token-level similarity and title prefix matching to reliably handle
+    multi-word misspellings (e.g. 'alay' -> 'Alya', 'alya somtimes' -> 'Alya Sometimes').
     """
     q_clean = unicodedata.normalize('NFKD', query).lower().strip()
     if not q_clean or len(q_clean) < 3:
         return None, 0.0
 
+    q_words = [w for w in re.split(r'\W+', q_clean) if len(w) >= 3]
     best_ratio = 0.0
     best_post = None
 
     for p in posts:
         name = unicodedata.normalize('NFKD', str(p.get("index_title") or p.get("name") or "")).lower().strip()
-        r = damerau_levenshtein_ratio(q_clean, name)
-        # Check against individual words
-        for w in re.split(r'\W+', name):
-            if len(w) >= 3:
-                wr = damerau_levenshtein_ratio(q_clean, w)
-                if wr > r:
-                    r = wr
-        if r > best_ratio:
-            best_ratio = r
+        if not name:
+            continue
+
+        # 1. Compare against whole title
+        whole_ratio = damerau_levenshtein_ratio(q_clean, name)
+
+        # 2. Compare against title prefix of comparable length
+        prefix_ratio = damerau_levenshtein_ratio(q_clean, name[:len(q_clean) + 2])
+
+        # 3. Compare token by token
+        post_words = [w for w in re.split(r'\W+', name) if len(w) >= 3]
+        token_ratio = 0.0
+        if q_words and post_words:
+            matched_sum = 0.0
+            for qw in q_words:
+                best_w = max((damerau_levenshtein_ratio(qw, pw) for pw in post_words), default=0.0)
+                matched_sum += best_w
+            token_ratio = matched_sum / len(q_words)
+
+        candidate_ratio = max(whole_ratio, prefix_ratio, token_ratio)
+        if candidate_ratio > best_ratio:
+            best_ratio = candidate_ratio
             best_post = p
 
     if best_ratio >= 0.65:
@@ -189,36 +291,55 @@ def find_fuzzy_suggestion(query: str, posts: List[dict]) -> Tuple[Optional[dict]
     return None, 0.0
 
 
-async def search_posts(query: str, sort_by: str = "rel") -> List[dict]:
+def _sort_scored_posts(scored: List[Tuple[float, dict]], sort_by: str = "rel") -> List[dict]:
+    """Sorts pre-scored posts in memory without re-evaluating fuzzy relevance scores."""
+    if sort_by == "az":
+        return [
+            item[1] for item in sorted(
+                scored,
+                key=lambda item: unicodedata.normalize('NFKD', str(item[1].get("index_title") or item[1].get("name") or "")).lower()
+            )
+        ]
+    elif sort_by == "new":
+        return [
+            item[1] for item in sorted(
+                scored,
+                key=lambda item: _post_timestamp(item[1]),
+                reverse=True
+            )
+        ]
+    else:  # "rel" (Default relevance score)
+        return [
+            item[1] for item in sorted(
+                scored,
+                key=lambda item: (
+                    -item[0],
+                    unicodedata.normalize('NFKD', str(item[1].get("index_title") or item[1].get("name") or "")).lower()
+                )
+            )
+        ]
+
+
+async def search_posts(
+    query: str,
+    all_posts: Optional[List[dict]] = None,
+    sort_by: str = "rel"
+) -> Tuple[List[dict], List[Tuple[float, dict]]]:
     """
-    Retrieves all managed posts and ranks them by relevance to the query.
-    Supports sort_by: 'rel' (Relevance), 'az' (Alphabetical), 'new' (Newest).
+    Ranks posts by relevance to query.
+    Returns (sorted_posts, scored_tuples_list).
     """
-    all_posts = await get_all_managed_posts()
-    scored = []
+    if all_posts is None:
+        all_posts = await get_searchable_posts()
+
+    scored: List[Tuple[float, dict]] = []
     for p in all_posts:
         score = calculate_relevance(query, p)
         if score > 0.0:
             scored.append((score, p))
 
-    if sort_by == "az":
-        scored.sort(
-            key=lambda item: unicodedata.normalize('NFKD', str(item[1].get("index_title") or item[1].get("name") or "")).lower()
-        )
-    elif sort_by == "new":
-        scored.sort(
-            key=lambda item: str(item[1].get("created_at") or item[1].get("_id")),
-            reverse=True
-        )
-    else:  # 'rel' (Default relevance score)
-        scored.sort(
-            key=lambda item: (
-                -item[0],
-                unicodedata.normalize('NFKD', str(item[1].get("index_title") or item[1].get("name") or "")).lower()
-            )
-        )
-
-    return [item[1] for item in scored]
+    sorted_posts = _sort_scored_posts(scored, sort_by=sort_by)
+    return sorted_posts, scored
 
 
 # ==============================================================================
@@ -241,10 +362,13 @@ def build_search_keyboard(
     keyboard = []
     for p in page_items:
         pid = p["_id"]
-        title = p.get("index_title") or p.get("name")
+        title = str(p.get("index_title") or p.get("name") or "Untitled")
         cat = p.get("category")
         badge = f" • [{cat}]" if cat else ""
         button_label = f"{title}{badge}"
+        # Keep button labels readable and within Telegram line limits
+        if len(button_label) > 58:
+            button_label = button_label[:55] + "..."
         keyboard.append([
             InlineKeyboardButton(button_label, callback_data=f"idx_send:{pid}")
         ])
@@ -281,6 +405,33 @@ def build_search_keyboard(
 # SEARCH EXECUTION & RESPONSE DISPATCHER
 # ==============================================================================
 
+async def _schedule_search_autodel(
+    client: Client,
+    chat_id: int,
+    sent_panel_id: int,
+    user_msg_id: Optional[int] = None,
+    chat_type: Optional[ChatType] = None
+) -> None:
+    """Schedules auto-delete for search panel and user trigger message if autodel is active."""
+    try:
+        from plugins.autodel import autodel_svc
+        autodel_enabled, autodel_timer = await autodel_svc.get_settings()
+        if not autodel_enabled or autodel_timer <= 0:
+            return
+        from database.database import SHADOWEDTOMB
+        msg_ids = [sent_panel_id]
+        if user_msg_id and chat_type in (ChatType.GROUP, ChatType.SUPERGROUP):
+            msg_ids.append(user_msg_id)
+        await SHADOWEDTOMB.schedule_auto_delete(
+            chat_id=chat_id,
+            message_ids=msg_ids,
+            delay=autodel_timer,
+            client=client
+        )
+    except Exception as ad_err:
+        logger.debug(f"[search] autodel schedule error: {ad_err}")
+
+
 async def execute_search_and_reply(
     client: Bot,
     message: Message,
@@ -288,31 +439,39 @@ async def execute_search_and_reply(
     sort_by: str = "rel"
 ):
     """Executes a search query, measures latency, and sends formatted rich media response."""
-    _cleanup_old_sessions()
+    _cleanup_expired_sessions()
+    query = (query or "").strip()[:MAX_QUERY_LEN]
+    if not query:
+        return
+
+    safe_query = html.escape(query)
     t_start = time.perf_counter()
 
-    results = await search_posts(query, sort_by=sort_by)
+    all_posts = await get_searchable_posts()
+    results, scored = await search_posts(query, all_posts=all_posts, sort_by=sort_by)
     duration_ms = (time.perf_counter() - t_start) * 1000.0
     total_results = len(results)
 
     if total_results == 0:
-        all_posts = await get_all_managed_posts()
-        suggestion, ratio = find_fuzzy_suggestion(query, all_posts)
+        suggestion, conf = find_fuzzy_suggestion(query, all_posts)
+        if suggestion:
+            logger.info(f"[search] 0 matches for '{query}' (fuzzy suggestion: {suggestion.get('name')}, conf: {conf:.2f})")
 
         caption_lines = [
             "✦ <b>𝗦𝗘𝗔𝗥𝗖𝗛 𝗗𝗜𝗥𝗘𝗖𝗧𝗢𝗥𝗬 — 𝗡𝗢 𝗥𝗘𝗦𝗨𝗟𝗧𝗦</b>\n",
-            f"<blockquote>◍ <b>ǫᴜᴇʀʏ</b> : <code>{query}</code>",
+            f"<blockquote>◍ <b>ǫᴜᴇʀʏ</b> : <code>{safe_query}</code>",
             f"◍ <b>ᴍᴀᴛᴄʜᴇs ғᴏᴜɴᴅ</b> : 0",
             f"◍ <b>sᴘᴇᴇᴅ</b> : <code>{duration_ms:.2f}ms</code></blockquote>"
         ]
 
         buttons = []
         if suggestion:
-            s_title = suggestion.get("index_title") or suggestion.get("name")
+            s_title = str(suggestion.get("index_title") or suggestion.get("name") or "Untitled")
             s_id = suggestion["_id"]
-            caption_lines.append(f"\n<blockquote>◍ <b>ᴅɪᴅ ʏᴏᴜ ᴍᴇᴀɴ:</b> <code>{s_title}</code>?</blockquote>")
+            safe_s_title = html.escape(s_title)
+            caption_lines.append(f"\n<blockquote>◍ <b>ᴅɪᴅ ʏᴏᴜ ᴍᴇᴀɴ:</b> <code>{safe_s_title}</code>?</blockquote>")
             buttons.append([
-                InlineKeyboardButton(str(s_title), callback_data=f"idx_send:{s_id}", style=ButtonStyle.PRIMARY)
+                InlineKeyboardButton(s_title, callback_data=f"idx_send:{s_id}", style=ButtonStyle.PRIMARY)
             ])
 
         caption_lines.append("\n<blockquote>≡ ᴛʀʏ ᴀ ᴅɪғғᴇʀᴇɴᴛ ᴋᴇʏᴡᴏʀᴅ ᴏʀ ʙʀᴏᴡsᴇ ᴛʜᴇ ᴄᴀᴛᴇɢᴏʀɪᴇs ʙᴇʟᴏᴡ.</blockquote>")
@@ -324,8 +483,9 @@ async def execute_search_and_reply(
         ])
         markup = InlineKeyboardMarkup(buttons)
 
+        sent_msg = None
         try:
-            return await message.reply_photo(
+            sent_msg = await message.reply_photo(
                 photo=SEARCH_PIC,
                 caption=caption,
                 reply_markup=markup,
@@ -333,20 +493,33 @@ async def execute_search_and_reply(
             )
         except Exception as e:
             logger.warning(f"[search] reply_photo failed ({e}), falling back to text")
-            return await message.reply(
+            sent_msg = await message.reply(
                 caption,
                 reply_markup=markup,
                 parse_mode=ParseMode.HTML,
                 link_preview_options=NO_PREVIEW
             )
 
-    # Store search session for instant pagination & sorting
+        if sent_msg:
+            await _schedule_search_autodel(
+                client=client,
+                chat_id=message.chat.id,
+                sent_panel_id=sent_msg.id,
+                user_msg_id=message.id,
+                chat_type=message.chat.type if message.chat else None
+            )
+        return
+
+    # Store search session for instant pagination & sorting without DB rescans
     search_id = uuid.uuid4().hex[:8]
+    now = time.time()
     _search_sessions[search_id] = {
         "query": query,
+        "scored": scored,
         "posts": results,
         "sort": sort_by,
-        "ts": time.time()
+        "ts": now,
+        "last_active": now
     }
 
     total_pages = max(1, (total_results + SEARCH_PAGE_SIZE - 1) // SEARCH_PAGE_SIZE)
@@ -354,7 +527,7 @@ async def execute_search_and_reply(
 
     caption = (
         "✦ <b>𝗦𝗘𝗔𝗥𝗖𝗛 𝗗𝗜𝗥𝗘𝗖𝗧𝗢𝗥𝗬 𝗣𝗥𝗢</b>\n\n"
-        f"<blockquote>◍ <b>ǫᴜᴇʀʏ</b> : <code>{query}</code>\n"
+        f"<blockquote>◍ <b>ǫᴜᴇʀʏ</b> : <code>{safe_query}</code>\n"
         f"◍ <b>ᴍᴀᴛᴄʜᴇs ғᴏᴜɴᴅ</b> : {total_results}\n"
         f"◍ <b>sᴘᴇᴇᴅ</b> : <code>{duration_ms:.2f}ms</code>\n"
         f"◍ <b>sᴏʀᴛ</b> : <code>{sort_label}</code>\n"
@@ -381,22 +554,13 @@ async def execute_search_and_reply(
         )
 
     if sent_panel:
-        try:
-            from plugins.autodel import autodel_svc
-            autodel_enabled, autodel_timer = await autodel_svc.get_settings()
-            if autodel_enabled and autodel_timer > 0:
-                from database.database import SHADOWEDTOMB
-                msg_ids = [sent_panel.id]
-                if message.chat and message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
-                    msg_ids.append(message.id)
-                await SHADOWEDTOMB.schedule_auto_delete(
-                    chat_id=message.chat.id,
-                    message_ids=msg_ids,
-                    delay=autodel_timer,
-                    client=client
-                )
-        except Exception as ad_err:
-            logger.debug(f"[search] autodel schedule error: {ad_err}")
+        await _schedule_search_autodel(
+            client=client,
+            chat_id=message.chat.id,
+            sent_panel_id=sent_panel.id,
+            user_msg_id=message.id,
+            chat_type=message.chat.type if message.chat else None
+        )
 
 
 # ==============================================================================
@@ -410,7 +574,7 @@ async def search_command(client: Bot, message: Message):
     Usage: /search <query>
     """
     parts = message.text.split(None, 1) if message.text else []
-    query = parts[1].strip() if len(parts) > 1 else ""
+    query = parts[1].strip()[:MAX_QUERY_LEN] if len(parts) > 1 else ""
 
     user_id = message.from_user.id if message.from_user else None
     if user_id:
@@ -428,7 +592,7 @@ async def search_command(client: Bot, message: Message):
     # If no query provided, show interactive search wizard
     if not query:
         uid = message.from_user.id if message.from_user else None
-        if uid and message.chat.type.name == "PRIVATE":
+        if uid and message.chat and message.chat.type == ChatType.PRIVATE:
             _search_user_states[uid] = {"expires_at": time.time() + 180}
 
         total_indexed = await total_indexed_posts_count()
@@ -461,22 +625,13 @@ async def search_command(client: Bot, message: Message):
             )
 
         if sent_wiz:
-            try:
-                from plugins.autodel import autodel_svc
-                autodel_enabled, autodel_timer = await autodel_svc.get_settings()
-                if autodel_enabled and autodel_timer > 0:
-                    from database.database import SHADOWEDTOMB
-                    msg_ids = [sent_wiz.id]
-                    if message.chat and message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP):
-                        msg_ids.append(message.id)
-                    await SHADOWEDTOMB.schedule_auto_delete(
-                        chat_id=message.chat.id,
-                        message_ids=msg_ids,
-                        delay=autodel_timer,
-                        client=client
-                    )
-            except Exception:
-                pass
+            await _schedule_search_autodel(
+                client=client,
+                chat_id=message.chat.id,
+                sent_panel_id=sent_wiz.id,
+                user_msg_id=message.id,
+                chat_type=message.chat.type if message.chat else None
+            )
         return
 
     await execute_search_and_reply(client, message, query)
@@ -491,6 +646,10 @@ async def handle_dm_interactive_search(client: Bot, message: Message):
     if not uid or uid not in _search_user_states:
         return
 
+    state = _search_user_states.pop(uid, None)
+    if not state or time.time() > state.get("expires_at", 0):
+        return
+
     from plugins.fsub import fsub_svc
     decision = await fsub_svc.check_access(client, uid)
     if decision.outcome.name != "ALLOW":
@@ -501,11 +660,7 @@ async def handle_dm_interactive_search(client: Bot, message: Message):
             action_data={"command": "search"}
         )
 
-    state = _search_user_states.pop(uid, None)
-    if not state or time.time() > state.get("expires_at", 0):
-        return
-
-    query = (message.text or "").strip()
+    query = (message.text or "").strip()[:MAX_QUERY_LEN]
     if not query or query.startswith("/"):
         return
 
@@ -538,11 +693,12 @@ async def cb_search_page(client: Bot, callback_query: CallbackQuery):
     page = int(match.group(2))
     sort_by = match.group(3) or "rel"
 
-    session = _search_sessions.get(search_id)
+    session = get_session(search_id)
     if not session:
         return await callback_query.answer("ⓘ sᴇᴀʀᴄʜ sᴇssɪᴏɴ ᴇxᴘɪʀᴇᴅ. ᴘʟᴇᴀsᴇ sᴇᴀʀᴄʜ ᴀɢᴀɪɴ!", show_alert=True)
 
     query = session["query"]
+    safe_query = html.escape(query)
     results = session["posts"]
     total_results = len(results)
     total_pages = max(1, (total_results + SEARCH_PAGE_SIZE - 1) // SEARCH_PAGE_SIZE)
@@ -551,7 +707,7 @@ async def cb_search_page(client: Bot, callback_query: CallbackQuery):
 
     caption = (
         "✦ <b>𝗦𝗘𝗔𝗥𝗖𝗛 𝗗𝗜𝗥𝗘𝗖𝗧𝗢𝗥𝗬 𝗣𝗥𝗢</b>\n\n"
-        f"<blockquote>◍ <b>ǫᴜᴇʀʏ</b> : <code>{query}</code>\n"
+        f"<blockquote>◍ <b>ǫᴜᴇʀʏ</b> : <code>{safe_query}</code>\n"
         f"◍ <b>ᴍᴀᴛᴄʜᴇs ғᴏᴜɴᴅ</b> : {total_results}\n"
         f"◍ <b>sᴏʀᴛ</b> : <code>{sort_label}</code>\n"
         f"◍ <b>ᴘᴀɢᴇ</b> : {page + 1}/{total_pages}</blockquote>\n"
@@ -564,7 +720,7 @@ async def cb_search_page(client: Bot, callback_query: CallbackQuery):
 
 @Bot.on_callback_query(filters.regex(r"^sch_sort:([a-zA-Z0-9_-]+):([a-z]+):(\d+)$"))
 async def cb_search_sort(client: Bot, callback_query: CallbackQuery):
-    """Handles on-the-fly result sorting (Relevance, A-Z, Newest)."""
+    """Handles instant on-the-fly result sorting (Relevance, A-Z, Newest) from in-memory scores."""
     match = callback_query.matches[0]
     user_id = callback_query.from_user.id if callback_query.from_user else None
     if user_id:
@@ -584,24 +740,29 @@ async def cb_search_sort(client: Bot, callback_query: CallbackQuery):
     new_sort = match.group(2)
     page = int(match.group(3))
 
-    session = _search_sessions.get(search_id)
+    if new_sort not in ("rel", "az", "new"):
+        new_sort = "rel"
+
+    session = get_session(search_id)
     if not session:
         return await callback_query.answer("ⓘ sᴇᴀʀᴄʜ sᴇssɪᴏɴ ᴇxᴘɪʀᴇᴅ. ᴘʟᴇᴀsᴇ sᴇᴀʀᴄʜ ᴀɢᴀɪɴ!", show_alert=True)
 
-    query = session["query"]
-    # Re-sort posts
-    sorted_posts = await search_posts(query, sort_by=new_sort)
+    sort_label = "Relevance" if new_sort == "rel" else ("A-Z" if new_sort == "az" else "Newest")
+
+    # Fast in-memory re-sort without database rescans or score recalculations
+    sorted_posts = _sort_scored_posts(session["scored"], sort_by=new_sort)
     session["posts"] = sorted_posts
     session["sort"] = new_sort
 
+    query = session["query"]
+    safe_query = html.escape(query)
     total_results = len(sorted_posts)
     total_pages = max(1, (total_results + SEARCH_PAGE_SIZE - 1) // SEARCH_PAGE_SIZE)
     page = max(0, min(page, total_pages - 1))
-    sort_label = "Relevance" if new_sort == "rel" else ("A-Z" if new_sort == "az" else "Newest")
 
     caption = (
         "✦ <b>𝗦𝗘𝗔𝗥𝗖𝗛 𝗗𝗜𝗥𝗘𝗖𝗧𝗢𝗥𝗬 𝗣𝗥𝗢</b>\n\n"
-        f"<blockquote>◍ <b>ǫᴜᴇʀʏ</b> : <code>{query}</code>\n"
+        f"<blockquote>◍ <b>ǫᴜᴇʀʏ</b> : <code>{safe_query}</code>\n"
         f"◍ <b>ᴍᴀᴛᴄʜᴇs ғᴏᴜɴᴅ</b> : {total_results}\n"
         f"◍ <b>sᴏʀᴛ</b> : <code>{sort_label}</code>\n"
         f"◍ <b>ᴘᴀɢᴇ</b> : {page + 1}/{total_pages}</blockquote>\n"
@@ -628,7 +789,7 @@ async def cb_idx_search_prompt(client: Bot, callback_query: CallbackQuery):
                 decision=decision,
                 action_data={"command": "search"}
             )
-    if uid and callback_query.message.chat.type.name == "PRIVATE":
+    if uid and callback_query.message.chat and callback_query.message.chat.type == ChatType.PRIVATE:
         _search_user_states[uid] = {"expires_at": time.time() + 180}
 
     total_indexed = await total_indexed_posts_count()
@@ -658,7 +819,7 @@ async def inline_search_handler(client: Bot, inline_query: InlineQuery):
     Enables searching the directory directly from any chat or group via inline mode.
     Example: @YourBot alya
     """
-    raw_query = inline_query.query.strip()
+    raw_query = (inline_query.query or "").strip()[:MAX_QUERY_LEN]
     user_id = inline_query.from_user.id if inline_query.from_user else None
     if user_id:
         from plugins.fsub import fsub_svc
@@ -690,27 +851,27 @@ async def inline_search_handler(client: Bot, inline_query: InlineQuery):
                 switch_pm_parameter="fsub"
             )
 
-    all_posts = await get_all_managed_posts()
+    all_posts = await get_searchable_posts()
 
     if not raw_query:
-        # Show top 10 most recent posts when query is empty
-        display_posts = all_posts[:10]
+        # Deterministic newest-first ordering for empty query
+        display_posts = sorted(all_posts, key=lambda p: _post_timestamp(p), reverse=True)[:10]
     else:
-        display_posts = await search_posts(raw_query, sort_by="rel")
+        # Pass all_posts directly to eliminate duplicate database scan
+        display_posts, _ = await search_posts(raw_query, all_posts=all_posts, sort_by="rel")
         display_posts = display_posts[:20]
 
     articles = []
-    bot_username = client.me.username if (client and client.me) else "bot"
-
     for p in display_posts:
         pid = p["_id"]
-        title = p.get("index_title") or p.get("name")
-        cat = p.get("category") or "General"
-        description = f"Category: {cat} • Click to send"
+        title = str(p.get("index_title") or p.get("name") or "Untitled")
+        cat = str(p.get("category") or "General")
+        safe_title = html.escape(title)
+        safe_cat = html.escape(cat)
 
         card_text = (
-            f"✦ <b>{title}</b>\n\n"
-            f"<blockquote>◍ <b>ᴄᴀᴛᴇɢᴏʀʏ</b> : {cat}\n"
+            f"✦ <b>{safe_title}</b>\n\n"
+            f"<blockquote>◍ <b>ᴄᴀᴛᴇɢᴏʀʏ</b> : {safe_cat}\n"
             "◍ <b>sᴛᴀᴛᴜs</b> : ᴠᴇʀɪғɪᴇᴅ ɪɴᴅᴇx ᴘᴏsᴛ</blockquote>\n"
             "<blockquote>≡ ᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ᴛᴏ ᴀᴄᴄᴇss ᴛʜɪs ᴘᴏsᴛ:</blockquote>"
         )
@@ -721,8 +882,8 @@ async def inline_search_handler(client: Bot, inline_query: InlineQuery):
         articles.append(
             InlineQueryResultArticle(
                 id=str(pid),
-                title=str(title),
-                description=description,
+                title=title,
+                description=f"Category: {cat} • Click to send",
                 thumb_url=SEARCH_PIC,
                 input_message_content=InputTextMessageContent(
                     message_text=card_text,
