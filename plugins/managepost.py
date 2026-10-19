@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import re
 import time
@@ -45,7 +46,11 @@ from database.database import (
     total_cgc_groups_count,
     get_all_categories,
     get_category,
-    set_post_category
+    set_post_category,
+    save_post_media,
+    get_post_media,
+    delete_post_media,
+    set_post_bot_file_id
 )
 
 logger = logging.getLogger(__name__)
@@ -295,11 +300,13 @@ async def render_post_settings(client: Bot, target_msg: Message, post: dict, is_
     idx_title = post.get("index_title") or (post.get("name") if category_name else None)
     index_status = idx_title if (is_indexed and idx_title) else "ɴᴏᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ"
 
+    has_media = bool(post.get("pic") or await get_post_media(post_id))
+
     text = (
         f"✦ <b>𝗣𝗢𝗦𝗧 𝗦𝗘𝗧𝗧𝗜𝗡𝗚𝗦 — [{name}]</b>\n\n"
         f"<blockquote>◍ <b>ɴᴀᴍᴇ</b> : <code>{name}</code>\n"
         f"◍ <b>ᴀᴜᴛᴏ ʀᴇᴘʟʏ</b> : <code>{status_text}</code>\n"
-        f"◍ <b>ᴍᴇᴅɪᴀ</b> : <code>{'ᴄᴏɴғɪɢᴜʀᴇᴅ' if post.get('pic') else 'ɴᴏɴᴇ'}</code>\n"
+        f"◍ <b>ᴍᴇᴅɪᴀ</b> : <code>{'ᴄᴏɴғɪɢᴜʀᴇᴅ' if has_media else 'ɴᴏɴᴇ'}</code>\n"
         f"◍ <b>ᴛᴇxᴛ</b> : <code>{'ᴄᴏɴғɪɢᴜʀᴇᴅ' if post.get('text') else 'ɴᴏɴᴇ'}</code>\n"
         f"◍ <b>ʙᴜᴛᴛᴏɴs</b> : <code>{'ᴄᴏɴғɪɢᴜʀᴇᴅ' if post.get('buttons') else 'ɴᴏɴᴇ'}</code>\n"
         f"◍ <b>ᴄᴀᴛᴇɢᴏʀʏ</b> : <code>{category_status}</code>\n"
@@ -934,7 +941,7 @@ async def cb_mp_toggle_ar(client: Bot, callback_query: CallbackQuery):
 
     new_state = not post.get("auto_reply", False)
     if new_state:
-        has_content = bool(post.get("pic") or post.get("text") or post.get("buttons"))
+        has_content = bool(post.get("pic") or post.get("text") or post.get("buttons") or await get_post_media(post_id))
         if not has_content:
             return await callback_query.answer(
                 "ⓘ ᴘʟᴇᴀsᴇ ᴄᴏɴғɪɢᴜʀᴇ ᴘɪᴄ, ᴛᴇxᴛ, ᴏʀ ʙᴜᴛᴛᴏɴs ʙᴇғᴏʀᴇ ᴇɴᴀʙʟɪɴɢ ᴀᴜᴛᴏ ʀᴇᴘʟʏ!",
@@ -981,9 +988,137 @@ def get_element_keyboard(post_id: str, prefix: str, is_configured: bool) -> Inli
     ])
 
 
+async def resolve_post_photo_input(client: Client, post: dict) -> Optional[Any]:
+    """
+    Resolves photo media input for Pyrogram send_photo/edit_media.
+    Checks:
+    1. Direct URL (http/https) - works natively across all bots
+    2. Cached file_id for current bot (instant, zero bandwidth)
+    3. Binary data stored in MongoDB (cross-bot persistent storage)
+    4. Fallback to existing pic field
+    """
+    if not post:
+        return None
+    post_id = post.get("_id")
+    pic = post.get("pic")
+    if not pic and not post_id:
+        return None
+
+    if pic and (pic.startswith("http://") or pic.startswith("https://")):
+        return pic
+
+    bot_id = str(client.me.id) if (client and client.me) else None
+    if bot_id and post.get("bot_file_ids", {}).get(bot_id):
+        return post["bot_file_ids"][bot_id]
+
+    if post_id:
+        data = await get_post_media(post_id)
+        if data:
+            bio = io.BytesIO(data)
+            bio.name = f"{post_id}.jpg"
+            return bio
+
+    return pic
+
+
+async def send_post_photo_safely(
+    client: Client,
+    chat_id: int | str,
+    post: dict,
+    caption: str = "",
+    reply_markup: Optional[InlineKeyboardMarkup] = None,
+    reply_to_message_id: Optional[int] = None,
+    parse_mode: ParseMode = ParseMode.HTML
+) -> Optional[Message]:
+    """
+    Safely sends a managed post photo across any bot token changes.
+    Automatically resolves media and refreshes the current bot's cached file_id upon delivery.
+    If the media is invalid or dead (e.g. legacy token file_id), seamlessly falls back
+    to text delivery and self-heals invalid DB references.
+    """
+    if not post:
+        return None
+
+    post_id = post.get("_id")
+    candidate = await resolve_post_photo_input(client, post)
+    bot_id = str(client.me.id) if (client and client.me) else None
+
+    async def _send_text_fallback():
+        text_content = caption or post.get("text")
+        if not text_content:
+            return None
+        msg_kwargs = {
+            "chat_id": chat_id,
+            "text": text_content,
+            "reply_markup": reply_markup,
+            "parse_mode": parse_mode,
+            "link_preview_options": NO_PREVIEW
+        }
+        if reply_to_message_id:
+            msg_kwargs["reply_to_message_id"] = reply_to_message_id
+        return await client.send_message(**msg_kwargs)
+
+    if not candidate:
+        return await _send_text_fallback()
+
+    send_kwargs = {
+        "chat_id": chat_id,
+        "photo": candidate,
+        "caption": caption or "",
+        "reply_markup": reply_markup,
+        "parse_mode": parse_mode
+    }
+    if reply_to_message_id:
+        send_kwargs["reply_to_message_id"] = reply_to_message_id
+
+    try:
+        sent = await client.send_photo(**send_kwargs)
+        if sent and sent.photo and bot_id and post_id:
+            new_fid = sent.photo.file_id
+            if post.get("bot_file_ids", {}).get(bot_id) != new_fid:
+                post.setdefault("bot_file_ids", {})[bot_id] = new_fid
+                asyncio.create_task(set_post_bot_file_id(post_id, bot_id, new_fid))
+        return sent
+    except Exception as exc:
+        err_msg = str(exc)
+        is_media_invalid = any(code in err_msg for code in ("MEDIA_EMPTY", "FILE_REFERENCE_EXPIRED", "PHOTO_INVALID", "MEDIA_INVALID"))
+
+        # Try binary from DB if candidate was a file_id string
+        if not isinstance(candidate, io.BytesIO) and post_id:
+            data = await get_post_media(post_id)
+            if data:
+                try:
+                    bio = io.BytesIO(data)
+                    bio.name = f"{post_id}.jpg"
+                    send_kwargs["photo"] = bio
+                    sent = await client.send_photo(**send_kwargs)
+                    if sent and sent.photo and bot_id:
+                        new_fid = sent.photo.file_id
+                        post.setdefault("bot_file_ids", {})[bot_id] = new_fid
+                        asyncio.create_task(set_post_bot_file_id(post_id, bot_id, new_fid))
+                    return sent
+                except Exception as exc2:
+                    logger.warning(f"[managepost] send_photo DB binary retry failed: {exc2}")
+
+        # Media cannot be sent. If it's a dead file_id with no DB binary, auto-heal post in DB
+        if is_media_invalid and post_id:
+            post["pic"] = None
+            post["bot_file_ids"] = {}
+            asyncio.create_task(update_managed_post(post_id, {"pic": None, "bot_file_ids": {}}))
+            logger.info(f"[managepost] Auto-healed post '{post.get('name')}' ({post_id}): removed invalid legacy media reference.")
+
+        # Fallback to sending text message directly
+        fallback_msg = await _send_text_fallback()
+        if fallback_msg:
+            return fallback_msg
+
+        logger.warning(f"[managepost] send_photo failed and no text fallback available: {exc}")
+        return None
+
+
 async def render_pic_menu(client: Bot, msg: Message, post: dict):
     post_id = post["_id"]
-    has_pic = bool(post.get("pic"))
+    has_pic = bool(post.get("pic") or await get_post_media(post_id))
     status = "ᴄᴏɴғɪɢᴜʀᴇᴅ" if has_pic else "ɴᴏɴᴇ"
     hint = "ᴄʜᴏᴏsᴇ ᴀɴ ᴀᴄᴛɪᴏɴ ʙᴇʟᴏᴡ:" if has_pic else "ᴄʟɪᴄᴋ <b>sᴇᴛ</b> ᴛᴏ ᴄᴏɴғɪɢᴜʀᴇ ᴀ ᴘʜᴏᴛᴏ."
     caption = (
@@ -1037,9 +1172,10 @@ async def cb_mp_ar_menu(client: Bot, callback_query: CallbackQuery):
     if not post:
         return await callback_query.answer("ᴘᴏsᴛ ɴᴏᴛ ғᴏᴜɴᴅ!", show_alert=True)
 
+    has_pic = bool(post.get("pic") or await get_post_media(post_id))
     caption = (
         f"✦ <b>𝗔𝗨𝗧𝗢 𝗥𝗘𝗣𝗟𝗬 𝗦𝗘𝗧𝗧𝗜𝗡𝗚𝗦 — [{post['name']}]</b>\n\n"
-        f"<blockquote>◍ <b>ᴘɪᴄ</b> : <code>{'ᴄᴏɴғɪɢᴜʀᴇᴅ' if post.get('pic') else 'ɴᴏɴᴇ'}</code>\n"
+        f"<blockquote>◍ <b>ᴘɪᴄ</b> : <code>{'ᴄᴏɴғɪɢᴜʀᴇᴅ' if has_pic else 'ɴᴏɴᴇ'}</code>\n"
         f"◍ <b>ᴛᴇxᴛ</b> : <code>{'ᴄᴏɴғɪɢᴜʀᴇᴅ' if post.get('text') else 'ɴᴏɴᴇ'}</code>\n"
         f"◍ <b>ʙᴜᴛᴛᴏɴs</b> : <code>{'ᴄᴏɴғɪɢᴜʀᴇᴅ' if post.get('buttons') else 'ɴᴏɴᴇ'}</code></blockquote>\n"
         "<blockquote>≡ ᴄʜᴏᴏsᴇ ᴀɴ ᴇʟᴇᴍᴇɴᴛ ʙᴇʟᴏᴡ ᴛᴏ ᴄᴏɴғɪɢᴜʀᴇ.</blockquote>"
@@ -1118,25 +1254,56 @@ async def cb_mp_pic_view(client: Bot, callback_query: CallbackQuery):
         return await callback_query.answer("ᴘᴏsᴛ ɴᴏᴛ ғᴏᴜɴᴅ!", show_alert=True)
 
     pic_val = post.get("pic")
-    if not pic_val:
+    has_media = bool(pic_val or await get_post_media(post_id))
+    if not has_media:
         return await callback_query.answer("ɴᴏ ᴘɪᴄ ᴄᴏɴғɪɢᴜʀᴇᴅ ʏᴇᴛ!", show_alert=True)
 
     markup = InlineKeyboardMarkup([
         [InlineKeyboardButton("ʙᴀᴄᴋ", callback_data=f"mp_pic_menu:{post_id}", style=ButtonStyle.PRIMARY)]
     ])
+
+    media_input = await resolve_post_photo_input(client, post)
+    caption_text = f"✦ <b>𝗣𝗜𝗖 𝗩𝗜𝗘𝗪 — [{post['name']}]</b>\n\n<blockquote>◍ ᴄᴏɴғɪɢᴜʀᴇᴅ ᴘʜᴏᴛᴏ ᴘʀᴇᴠɪᴇᴡ ᴀʙᴏᴠᴇ.</blockquote>"
+    success = False
+
     try:
-        await callback_query.message.edit_media(
-            InputMediaPhoto(
-                pic_val,
-                caption=f"✦ <b>𝗣𝗜𝗖 𝗩𝗜𝗘𝗪 — [{post['name']}]</b>\n\n<blockquote>◍ ᴄᴏɴғɪɢᴜʀᴇᴅ ᴘʜᴏᴛᴏ ᴘʀᴇᴠɪᴇᴡ ᴀʙᴏᴠᴇ.</blockquote>"
-            ),
+        edited_msg = await callback_query.message.edit_media(
+            InputMediaPhoto(media_input, caption=caption_text),
             reply_markup=markup
         )
-    except Exception:
+        success = True
+        if edited_msg and edited_msg.photo and client.me:
+            bot_id = str(client.me.id)
+            new_fid = edited_msg.photo.file_id
+            if post.get("bot_file_ids", {}).get(bot_id) != new_fid:
+                post.setdefault("bot_file_ids", {})[bot_id] = new_fid
+                asyncio.create_task(set_post_bot_file_id(post_id, bot_id, new_fid))
+    except Exception as e:
+        logger.warning(f"[managepost] cb_mp_pic_view edit_media candidate failed: {e}")
+        if not isinstance(media_input, io.BytesIO):
+            data = await get_post_media(post_id)
+            if data:
+                try:
+                    bio = io.BytesIO(data)
+                    bio.name = f"{post_id}.jpg"
+                    edited_msg = await callback_query.message.edit_media(
+                        InputMediaPhoto(bio, caption=caption_text),
+                        reply_markup=markup
+                    )
+                    success = True
+                    if edited_msg and edited_msg.photo and client.me:
+                        bot_id = str(client.me.id)
+                        new_fid = edited_msg.photo.file_id
+                        post.setdefault("bot_file_ids", {})[bot_id] = new_fid
+                        asyncio.create_task(set_post_bot_file_id(post_id, bot_id, new_fid))
+                except Exception as e2:
+                    logger.error(f"[managepost] cb_mp_pic_view fallback edit_media failed: {e2}")
+
+    if not success:
         caption = (
             f"✦ <b>𝗣𝗜𝗖 𝗩𝗜𝗘𝗪 — [{post['name']}]</b>\n\n"
-            f"<blockquote>◍ <b>ᴘɪᴄ</b> : <code>{pic_val}</code></blockquote>\n"
-            "<blockquote>≡ ᴄᴏɴғɪɢᴜʀᴇᴅ ᴘʜᴏᴛᴏ ᴀʙᴏᴠᴇ.</blockquote>"
+            f"<blockquote>◍ <b>ᴘɪᴄ</b> : <code>{pic_val or 'ʙɪɴᴀʀʏ ᴍᴇᴅɪᴀ'}</code></blockquote>\n"
+            "<blockquote>⚠️ ᴜɴᴀʙʟᴇ ᴛᴏ ᴅɪsᴘʟᴀʏ ᴘʜᴏᴛᴏ ᴅᴜᴇ ᴛᴏ ᴛᴏᴋᴇɴ/ғɪʟᴇ_ɪᴅ ᴍɪsᴍᴀᴛᴄʜ. ᴘʟᴇᴀsᴇ ʀᴇ-ᴜᴘʟᴏᴀᴅ ᴛʜᴇ ᴘʜᴏᴛᴏ.</blockquote>"
         )
         await safe_edit_panel(callback_query.message, caption, markup)
     await callback_query.answer()
@@ -1149,8 +1316,10 @@ async def cb_mp_pic_delete(client: Bot, callback_query: CallbackQuery):
     if not post:
         return await callback_query.answer("ᴘᴏsᴛ ɴᴏᴛ ғᴏᴜɴᴅ!", show_alert=True)
 
-    await update_managed_post(post_id, {"pic": None})
+    await update_managed_post(post_id, {"pic": None, "bot_file_ids": {}})
+    await delete_post_media(post_id)
     post["pic"] = None
+    post["bot_file_ids"] = {}
     await callback_query.answer("ᴘɪᴄ ᴅᴇʟᴇᴛᴇᴅ sᴜᴄᴄᴇssғᴜʟʟʏ!", show_alert=True)
     await render_pic_menu(client, callback_query.message, post)
 
@@ -1347,7 +1516,8 @@ async def cb_mp_preview(client: Bot, callback_query: CallbackQuery):
     text = post.get("text")
     buttons_markup, _ = parse_buttons(post.get("buttons"), post_id)
 
-    if not pic and not text:
+    has_media = bool(pic or await get_post_media(post_id))
+    if not has_media and not text:
         return await callback_query.answer("ⓘ ᴘʟᴇᴀsᴇ sᴇᴛ ᴛᴇxᴛ ᴏʀ ᴘɪᴄ ғɪʀsᴛ ʙᴇғᴏʀᴇ ᴘʀᴇᴠɪᴇᴡɪɴɢ!", show_alert=True)
 
     caption = text or "<i>(ɴᴏ ᴄᴀᴘᴛɪᴏɴ ᴛᴇxᴛ sᴇᴛ)</i>"
@@ -1358,15 +1528,40 @@ async def cb_mp_preview(client: Bot, callback_query: CallbackQuery):
 
     preview_markup = InlineKeyboardMarkup(rows)
 
-    if pic:
+    if has_media:
+        media_input = await resolve_post_photo_input(client, post)
         try:
-            await callback_query.message.edit_media(
-                InputMediaPhoto(pic, caption=caption),
+            edited_msg = await callback_query.message.edit_media(
+                InputMediaPhoto(media_input, caption=caption),
                 reply_markup=preview_markup
             )
+            if edited_msg and edited_msg.photo and client.me:
+                bot_id = str(client.me.id)
+                new_fid = edited_msg.photo.file_id
+                if post.get("bot_file_ids", {}).get(bot_id) != new_fid:
+                    post.setdefault("bot_file_ids", {})[bot_id] = new_fid
+                    asyncio.create_task(set_post_bot_file_id(post_id, bot_id, new_fid))
             return await callback_query.answer("ᴘʀᴇᴠɪᴇᴡ ʀᴇɴᴅᴇʀᴇᴅ ɪɴ ᴘᴀɴᴇʟ!")
         except Exception as e:
-            logger.warning(f"[managepost] preview edit_media failed: {e}")
+            logger.warning(f"[managepost] preview edit_media candidate failed: {e}")
+            if not isinstance(media_input, io.BytesIO):
+                data = await get_post_media(post_id)
+                if data:
+                    try:
+                        bio = io.BytesIO(data)
+                        bio.name = f"{post_id}.jpg"
+                        edited_msg = await callback_query.message.edit_media(
+                            InputMediaPhoto(bio, caption=caption),
+                            reply_markup=preview_markup
+                        )
+                        if edited_msg and edited_msg.photo and client.me:
+                            bot_id = str(client.me.id)
+                            new_fid = edited_msg.photo.file_id
+                            post.setdefault("bot_file_ids", {})[bot_id] = new_fid
+                            asyncio.create_task(set_post_bot_file_id(post_id, bot_id, new_fid))
+                        return await callback_query.answer("ᴘʀᴇᴠɪᴇᴡ ʀᴇɴᴅᴇʀᴇᴅ ɪɴ ᴘᴀɴᴇʟ!")
+                    except Exception as e2:
+                        logger.error(f"[managepost] preview fallback edit_media failed: {e2}")
 
     await safe_edit_panel(callback_query.message, caption, preview_markup)
     await callback_query.answer("ᴘʀᴇᴠɪᴇᴡ ʀᴇɴᴅᴇʀᴇᴅ ɪɴ ᴘᴀɴᴇʟ!")
@@ -1543,16 +1738,36 @@ async def handle_state_input(client: Bot, message: Message, state: dict):
 
     if action == "wait_pic":
         pic_val = None
+        bot_id = str(client.me.id) if (client and client.me) else None
+
         if message.photo:
             pic_val = message.photo.file_id
+            # Download media into memory to persist raw bytes across ANY bot token changes
+            try:
+                media_bytes = await client.download_media(message.photo, in_memory=True)
+                if media_bytes and hasattr(media_bytes, "getvalue"):
+                    raw_data = media_bytes.getvalue()
+                    await save_post_media(post_id, raw_data)
+            except Exception as e:
+                logger.error(f"[managepost] download_media for post {post_id} failed: {e}")
         elif message.text and (message.text.startswith("http://") or message.text.startswith("https://")):
             pic_val = message.text.strip()
+            # If changing to URL, delete any old binary media
+            await delete_post_media(post_id)
 
         if not pic_val:
             return
 
         user_states.pop(uid, None)
-        await update_managed_post(post_id, {"pic": pic_val})
+        updates = {"pic": pic_val}
+        if bot_id and message.photo:
+            updates["bot_file_ids"] = {bot_id: pic_val}
+            post["bot_file_ids"] = {bot_id: pic_val}
+        elif not message.photo:
+            updates["bot_file_ids"] = {}
+            post["bot_file_ids"] = {}
+
+        await update_managed_post(post_id, updates)
         post["pic"] = pic_val
 
         # Update the SAME panel back to Pic Menu
@@ -1646,25 +1861,22 @@ async def handle_dm_messages(client: Bot, message: Message):
     text = post.get("text")
     buttons_markup, _ = parse_buttons(post.get("buttons"), post["_id"])
 
-    if pic:
+    has_media = bool(pic or await get_post_media(post["_id"]))
+    if has_media:
         try:
-            await message.reply_photo(
-                photo=pic,
+            sent = await send_post_photo_safely(
+                client=client,
+                chat_id=message.chat.id,
+                post=post,
                 caption=text or "",
                 reply_markup=buttons_markup,
+                reply_to_message_id=message.id,
                 parse_mode=ParseMode.HTML
             )
-            return
-        except Exception as e:
-            logger.error(f"[managepost] reply_photo auto-reply error: {e}")
-            if text:
-                await message.reply(
-                    text=text,
-                    reply_markup=buttons_markup,
-                    parse_mode=ParseMode.HTML,
-                    link_preview_options=NO_PREVIEW
-                )
+            if sent:
                 return
+        except Exception as e:
+            logger.warning(f"[managepost] DM auto-reply delivery error: {e}")
 
     if text:
         await message.reply(
@@ -1698,25 +1910,22 @@ async def handle_group_messages(client: Bot, message: Message):
     text = post.get("text")
     buttons_markup, _ = parse_buttons(post.get("buttons"), post["_id"])
 
-    if pic:
+    has_media = bool(pic or await get_post_media(post["_id"]))
+    if has_media:
         try:
-            await message.reply_photo(
-                photo=pic,
+            sent = await send_post_photo_safely(
+                client=client,
+                chat_id=message.chat.id,
+                post=post,
                 caption=text or "",
                 reply_markup=buttons_markup,
+                reply_to_message_id=message.id,
                 parse_mode=ParseMode.HTML
             )
-            return
-        except Exception as e:
-            logger.error(f"[managepost] group reply_photo auto-reply error: {e}")
-            if text:
-                await message.reply(
-                    text=text,
-                    reply_markup=buttons_markup,
-                    parse_mode=ParseMode.HTML,
-                    link_preview_options=NO_PREVIEW
-                )
+            if sent:
                 return
+        except Exception as e:
+            logger.warning(f"[managepost] group auto-reply delivery error: {e}")
 
     if text:
         await message.reply(
