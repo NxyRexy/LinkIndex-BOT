@@ -73,12 +73,14 @@ WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss s�
 /start              - Start the bot and access main dashboard
 /start <payload>    - Access private post / channel invite link
 /index              - Interactive A-Z directory of posts
+/search <query>     - Search indexed posts by title, name, or keyword [alias: /find]
 
 # --- Channel & Post Management ---
 /addchnl <id>       - Register a target channel [aliases: /addch, /addchat]
 /remchnl <id>       - Remove channel from database [aliases: /remch, /delchnl, /delch, /delchat]
 /storedlinks        - Directory of stored channels & invite links
 /managepost         - Create, edit, and configure managed posts
+/connect            - Connect discussion group for auto-reply [alias: /cgc]
 /indexcategory <n>  - Create a new category for indexed posts [aliases: /addcategory, /newcategory]
 /renamecategory     - Rename category (<old> | <new>)
 /delcategory <n>    - Delete a category & unlink its posts [aliases: /delcategoty, /remcategory]
@@ -89,7 +91,7 @@ WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss s�
 # --- Force-Subscription (FSub) ---
 /addfsub <id>       - Add a channel to Force-Subscription
 /remfsub <id>       - Remove a channel from Force-Subscription [alias: /delfsub]
-/fsublist           - List active Force-Sub channels [aliases: /listfsub, /channels]
+/listfsub           - List active Force-Sub channels [aliases: /listfsub, /channels]
 /reqfsub            - Toggle direct join vs join-request mode
 
 # --- Broadcast Engine ---
@@ -111,7 +113,7 @@ WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss s�
 /sh <cmd>           - Execute host shell command (Owner only) [aliases: /shell, /terminal]
 /addadmin <id>      - Grant admin privileges to a user [alias: /add_admin]
 /removeadmin <id>   - Revoke admin privileges [aliases: /remadmin, /deladmin, /remove_admin]
-/adminslist         - List all registered bot administrators [aliases: /adminlist, /admins, /admins_list]
+/adminlist         - List all registered bot administrators [aliases: /adminlist, /admins, /admins_list]
 /metrics            - Real-time operational & memory telemetry
 ```
 
