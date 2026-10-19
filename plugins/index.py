@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import html
 import logging
 import time
 import unicodedata
@@ -34,7 +36,7 @@ from database.database import (
     delete_category,
     total_categories_count,
     is_admin,
-    get_post_media
+    invalidate_indexed_posts_cache
 )
 from plugins.managepost import (
     parse_buttons,
@@ -53,11 +55,40 @@ INDEX_PIC = "https://iili.io/nwKpjn4.jpg"
 # Rate limiting for sending messages via buttons (once every 6 seconds per user)
 _user_send_cooldowns: Dict[int, float] = {}
 RATE_LIMIT_COOLDOWN_SEC = 6.0
+VALID_ALPHABET_KEYS = set([chr(c) for c in range(ord('A'), ord('Z') + 1)] + ['#'])
+
+# Concurrency locks per user to eliminate race conditions on delivery
+_user_send_locks: Dict[int, asyncio.Lock] = {}
+_locks_cleanup_ts: float = 0.0
 
 # Reusable red close button keyboard
 RED_CLOSE_KEYBOARD = InlineKeyboardMarkup([
     [InlineKeyboardButton("Cʟᴏsᴇ", callback_data="close_str", style=ButtonStyle.DANGER)]
 ])
+
+
+def _get_user_send_lock(user_id: int) -> asyncio.Lock:
+    """Retrieves or creates a per-user asyncio Lock, periodically pruning idle locks."""
+    global _locks_cleanup_ts
+    now = time.time()
+    if now - _locks_cleanup_ts > 300.0:
+        _locks_cleanup_ts = now
+        idle_uids = [uid for uid, lock in _user_send_locks.items() if not lock.locked()]
+        for uid in idle_uids:
+            _user_send_locks.pop(uid, None)
+    if user_id not in _user_send_locks:
+        _user_send_locks[user_id] = asyncio.Lock()
+    return _user_send_locks[user_id]
+
+
+def _record_send_cooldown(user_id: int, now: float) -> None:
+    """Records a successful post send timestamp with periodic expired-entry eviction."""
+    _user_send_cooldowns[user_id] = now
+    if len(_user_send_cooldowns) > 10000:
+        cutoff = now - RATE_LIMIT_COOLDOWN_SEC
+        expired = [uid for uid, ts in _user_send_cooldowns.items() if ts <= cutoff]
+        for uid in expired:
+            _user_send_cooldowns.pop(uid, None)
 
 
 # ==============================================================================
@@ -77,7 +108,9 @@ def build_categories_keyboard(categories: List[dict], page: int = 0) -> InlineKe
     keyboard = []
     for cat in page_items:
         cid = cat["_id"]
-        cname = cat["name"]
+        cname = str(cat["name"])
+        if len(cname) > 55:
+            cname = cname[:52] + "..."
         keyboard.append([InlineKeyboardButton(cname, callback_data=f"idx_cat:{cid}")])
 
     if total_pages > 1:
@@ -135,18 +168,20 @@ async def add_category_command(client: Bot, message: Message):
         )
 
     cat_name = parts[1].strip()
+    safe_name = html.escape(cat_name)
     ok = await create_category(cat_name)
     if not ok:
         return await message.reply(
-            f"<blockquote>ⓘ <b>ᴄᴀᴛᴇɢᴏʀʏ ᴀʟʀᴇᴀᴅʏ ᴇxɪsᴛs ᴏʀ ɪɴᴠᴀʟɪᴅ:</b> <code>{cat_name}</code></blockquote>",
+            f"<blockquote>ⓘ <b>ᴄᴀᴛᴇɢᴏʀʏ ᴀʟʀᴇᴀᴅʏ ᴇxɪsᴛs ᴏʀ ɪɴᴠᴀʟɪᴅ:</b> <code>{safe_name}</code></blockquote>",
             reply_markup=RED_CLOSE_KEYBOARD,
             parse_mode=ParseMode.HTML,
             link_preview_options=NO_PREVIEW
         )
 
+    invalidate_indexed_posts_cache()
     await message.reply(
         "✦ <b>𝗜𝗡𝗗𝗘𝗫 𝗖𝗔𝗧𝗘𝗚𝗢𝗥𝗬 𝗖𝗥𝗘𝗔𝗧𝗘𝗗</b>\n\n"
-        f"<blockquote>◍ <b>ɴᴀᴍᴇ</b> : <code>{cat_name}</code>\n"
+        f"<blockquote>◍ <b>ɴᴀᴍᴇ</b> : <code>{safe_name}</code>\n"
         "◍ <b>sᴛᴀᴛᴜs</b> : sᴜᴄᴄᴇssғᴜʟʟʏ ᴄʀᴇᴀᴛᴇᴅ!</blockquote>\n"
         "<blockquote>≡ ʏᴏᴜ ᴄᴀɴ ɴᴏᴡ ᴀssɪɢɴ ᴛʜɪs ᴄᴀᴛᴇɢᴏʀʏ ᴛᴏ ᴘᴏsᴛs ɪɴ /managepost.</blockquote>",
         reply_markup=RED_CLOSE_KEYBOARD,
@@ -190,19 +225,22 @@ async def rename_category_command(client: Bot, message: Message):
                 link_preview_options=NO_PREVIEW
             )
 
+    safe_old = html.escape(old_name)
+    safe_new = html.escape(new_name)
     ok, count = await rename_category(old_name, new_name)
     if not ok:
         return await message.reply(
-            f"<blockquote>ⓘ <b>ғᴀɪʟᴇᴅ ᴛᴏ ʀᴇɴᴀᴍᴇ:</b> ᴇɪᴛʜᴇʀ <code>{old_name}</code> ᴅᴏᴇs ɴᴏᴛ ᴇxɪsᴛ ᴏʀ <code>{new_name}</code> ᴀʟʀᴇᴀᴅʏ ᴇxɪsᴛs.</blockquote>",
+            f"<blockquote>ⓘ <b>ғᴀɪʟᴇᴅ ᴛᴏ ʀᴇɴᴀᴍᴇ:</b> ᴇɪᴛʜᴇʀ <code>{safe_old}</code> ᴅᴏᴇs ɴᴏᴛ ᴇxɪsᴛ ᴏʀ <code>{safe_new}</code> ᴀʟʀᴇᴀᴅʏ ᴇxɪsᴛs.</blockquote>",
             reply_markup=RED_CLOSE_KEYBOARD,
             parse_mode=ParseMode.HTML,
             link_preview_options=NO_PREVIEW
         )
 
+    invalidate_indexed_posts_cache()
     await message.reply(
         "✦ <b>𝗜𝗡𝗗𝗘𝗫 𝗖𝗔𝗧𝗘𝗚𝗢𝗥𝗬 𝗥𝗘𝗡𝗔𝗠𝗘𝗗</b>\n\n"
-        f"<blockquote>◍ <b>ᴏʟᴅ ɴᴀᴍᴇ</b> : <code>{old_name}</code>\n"
-        f"◍ <b>ɴᴇᴡ ɴᴀᴍᴇ</b> : <code>{new_name}</code>\n"
+        f"<blockquote>◍ <b>ᴏʟᴅ ɴᴀᴍᴇ</b> : <code>{safe_old}</code>\n"
+        f"◍ <b>ɴᴇᴡ ɴᴀᴍᴇ</b> : <code>{safe_new}</code>\n"
         f"◍ <b>ᴜᴘᴅᴀᴛᴇᴅ ᴘᴏsᴛs</b> : {count}</blockquote>\n"
         "<blockquote>≡ ᴄᴀᴛᴇɢᴏʀʏ ᴀɴᴅ ᴀssᴏᴄɪᴀᴛᴇᴅ ᴘᴏsᴛs ᴜᴘᴅᴀᴛᴇᴅ sᴜᴄᴄᴇssғᴜʟʟʏ!</blockquote>",
         reply_markup=RED_CLOSE_KEYBOARD,
@@ -239,7 +277,9 @@ async def render_delete_category_menu(target_msg: Message, page: int = 0, is_edi
     keyboard = []
     for cat in page_items:
         cid = cat["_id"]
-        cname = cat["name"]
+        cname = str(cat["name"])
+        if len(cname) > 55:
+            cname = cname[:52] + "..."
         keyboard.append([InlineKeyboardButton(cname, callback_data=f"delcat_ask:{cid}:{page}")])
 
     if total_pages > 1:
@@ -267,26 +307,26 @@ async def delete_category_command(client: Bot, message: Message):
     """Shows interactive category deletion menu or confirms specific category deletion."""
     parts = message.text.split(None, 1)
     if len(parts) < 2 or not parts[1].strip():
-        # Display all categories in interactive buttons (6 per page)
         return await render_delete_category_menu(message, page=0, is_edit=False)
 
     cat_name = parts[1].strip()
     cat = await get_category(cat_name)
     if not cat:
+        safe_input = html.escape(cat_name)
         return await message.reply(
-            f"<blockquote>ⓘ <b>ᴄᴀᴛᴇɢᴏʀʏ ɴᴏᴛ ғᴏᴜɴᴅ:</b> <code>{cat_name}</code></blockquote>",
+            f"<blockquote>ⓘ <b>ᴄᴀᴛᴇɢᴏʀʏ ɴᴏᴛ ғᴏᴜɴᴅ:</b> <code>{safe_input}</code></blockquote>",
             reply_markup=RED_CLOSE_KEYBOARD,
             parse_mode=ParseMode.HTML,
             link_preview_options=NO_PREVIEW
         )
 
     cat_id = cat["_id"]
-    actual_name = cat["name"]
+    safe_name = html.escape(cat["name"])
     linked_posts = await total_indexed_posts_count(category_id=cat_id)
 
     caption = (
         "✦ <b>𝗗𝗘𝗟𝗘𝗧𝗘 𝗖𝗔𝗧𝗘𝗚𝗢𝗥𝗬 — 𝗖𝗢𝗡𝗙𝗜𝗥𝗠𝗔𝗧𝗜𝗢𝗡</b>\n\n"
-        f"<blockquote>◍ <b>ᴄᴀᴛᴇɢᴏʀʏ</b> : <code>{actual_name}</code>\n"
+        f"<blockquote>◍ <b>ᴄᴀᴛᴇɢᴏʀʏ</b> : <code>{safe_name}</code>\n"
         f"◍ <b>ʟɪɴᴋᴇᴅ ᴘᴏsᴛs</b> : {linked_posts}</blockquote>\n"
         f"<blockquote>ⓘ <b>ᴄᴀᴜᴛɪᴏɴ</b> : ᴅᴇʟᴇᴛɪɴɢ ᴛʜɪs ᴄᴀᴛᴇɢᴏʀʏ ᴡɪʟʟ ᴜɴʟɪɴᴋ ᴀʟʟ <b>{linked_posts}</b> ᴘᴏsᴛ(s) ᴀɴᴅ ᴅɪsᴄᴏɴɴᴇᴄᴛ ᴛʜᴇᴍ ғʀᴏᴍ /index!\n"
         "ᴛʜɪs ᴀᴄᴛɪᴏɴ ᴄᴀɴɴᴏᴛ ʙᴇ ᴜɴᴅᴏɴᴇ.</blockquote>\n"
@@ -313,7 +353,7 @@ async def cb_delcat_page(client: Bot, callback_query: CallbackQuery):
     if user_id != OWNER_ID and not await is_admin(user_id):
         return await callback_query.answer("ⓘ ʏᴏᴜ ᴅᴏ ɴᴏᴛ ʜᴀᴠᴇ ᴘᴇʀᴍɪssɪᴏɴ!", show_alert=True)
 
-    page = int(callback_query.matches[0].group(1))
+    page = max(0, int(callback_query.matches[0].group(1)))
     await render_delete_category_menu(callback_query.message, page=page, is_edit=True)
     await callback_query.answer()
 
@@ -327,19 +367,19 @@ async def cb_delcat_ask(client: Bot, callback_query: CallbackQuery):
 
     cat_id = callback_query.matches[0].group(1)
     page_str = callback_query.matches[0].group(2)
-    page = int(page_str) if page_str else 0
+    page = max(0, int(page_str)) if page_str else 0
 
     cat = await get_category(cat_id)
     if not cat:
         await callback_query.answer("ⓘ ᴄᴀᴛᴇɢᴏʀʏ ɴᴏ ʟᴏɴɢᴇʀ ᴇxɪsᴛs!", show_alert=True)
         return await render_delete_category_menu(callback_query.message, page=page, is_edit=True)
 
-    actual_name = cat["name"]
+    safe_name = html.escape(cat["name"])
     linked_posts = await total_indexed_posts_count(category_id=cat_id)
 
     caption = (
         "✦ <b>𝗗𝗘𝗟𝗘𝗧𝗘 𝗖𝗔𝗧𝗘𝗚𝗢𝗥𝗬 — 𝗖𝗢𝗡𝗙𝗜𝗥𝗠𝗔𝗧𝗜𝗢𝗡</b>\n\n"
-        f"<blockquote>◍ <b>ᴄᴀᴛᴇɢᴏʀʏ</b> : <code>{actual_name}</code>\n"
+        f"<blockquote>◍ <b>ᴄᴀᴛᴇɢᴏʀʏ</b> : <code>{safe_name}</code>\n"
         f"◍ <b>ʟɪɴᴋᴇᴅ ᴘᴏsᴛs</b> : {linked_posts}</blockquote>\n"
         f"<blockquote>ⓘ <b>ᴄᴀᴜᴛɪᴏɴ</b> : ᴅᴇʟᴇᴛɪɴɢ ᴛʜɪs ᴄᴀᴛᴇɢᴏʀʏ ᴡɪʟʟ ᴜɴʟɪɴᴋ ᴀʟʟ <b>{linked_posts}</b> ᴘᴏsᴛ(s) ᴀɴᴅ ᴅɪsᴄᴏɴɴᴇᴄᴛ ᴛʜᴇᴍ ғʀᴏᴍ /index!\n"
         "ᴛʜɪs ᴀᴄᴛɪᴏɴ ᴄᴀɴɴᴏᴛ ʙᴇ ᴜɴᴅᴏɴᴇ.</blockquote>\n"
@@ -369,24 +409,26 @@ async def cb_delcat_yes(client: Bot, callback_query: CallbackQuery):
 
     cat_id = callback_query.matches[0].group(1)
     page_str = callback_query.matches[0].group(2)
-    page = int(page_str) if page_str else 0
+    page = max(0, int(page_str)) if page_str else 0
 
     cat = await get_category(cat_id)
     cat_name = cat["name"] if cat else cat_id
+    safe_name = html.escape(cat_name)
 
     ok, count = await delete_category(cat_id)
     if not ok:
         await callback_query.message.edit_text(
-            f"<blockquote>ⓘ <b>ᴄᴀᴛᴇɢᴏʀʏ ɴᴏ ʟᴏɴɢᴇʀ ᴇxɪsᴛs:</b> <code>{cat_name}</code></blockquote>",
+            f"<blockquote>ⓘ <b>ᴄᴀᴛᴇɢᴏʀʏ ɴᴏ ʟᴏɴɢᴇʀ ᴇxɪsᴛs:</b> <code>{safe_name}</code></blockquote>",
             reply_markup=RED_CLOSE_KEYBOARD,
             parse_mode=ParseMode.HTML,
             link_preview_options=NO_PREVIEW
         )
         return await callback_query.answer("ᴄᴀᴛᴇɢᴏʀʏ ɴᴏᴛ ғᴏᴜɴᴅ!", show_alert=True)
 
+    invalidate_indexed_posts_cache()
     caption = (
         "✦ <b>𝗜𝗡𝗗𝗘𝗫 𝗖𝗔𝗧𝗘𝗚𝗢𝗥𝗬 𝗗𝗘𝗟𝗘𝗧𝗘𝗗</b>\n\n"
-        f"<blockquote>◍ <b>ɴᴀᴍᴇ</b> : <code>{cat_name}</code>\n"
+        f"<blockquote>◍ <b>ɴᴀᴍᴇ</b> : <code>{safe_name}</code>\n"
         f"◍ <b>ᴜɴʟɪɴᴋᴇᴅ ᴘᴏsᴛs</b> : {count}\n"
         "◍ <b>sᴛᴀᴛᴜs</b> : sᴜᴄᴄᴇssғᴜʟʟʏ ʀᴇᴍᴏᴠᴇᴅ!</blockquote>\n"
         "<blockquote>≡ ʟɪɴᴋᴇᴅ ᴘᴏsᴛs ᴡᴇʀᴇ ᴅɪsᴄᴏɴɴᴇᴄᴛᴇᴅ ғʀᴏᴍ ɪɴᴅᴇx.</blockquote>"
@@ -509,7 +551,7 @@ async def cb_idx_cats(client: Bot, callback_query: CallbackQuery):
             )
 
     page_str = match.group(1) if match.groups() else None
-    page = int(page_str) if page_str else 0
+    page = max(0, int(page_str)) if page_str else 0
 
     categories = await get_all_categories()
     total_posts = await total_indexed_posts_count()
@@ -539,7 +581,7 @@ async def cb_idx_cats(client: Bot, callback_query: CallbackQuery):
 
 @Bot.on_callback_query(filters.regex(r"^idx_cat:([^:]+)$"))
 async def cb_idx_cat(client: Bot, callback_query: CallbackQuery):
-    """Opens the alphabet grid for a specific category."""
+    """Opens the alphabet grid for a specific category with existence validation."""
     cat_id = callback_query.matches[0].group(1)
     user_id = callback_query.from_user.id if callback_query.from_user else None
     if user_id:
@@ -556,12 +598,17 @@ async def cb_idx_cat(client: Bot, callback_query: CallbackQuery):
             )
 
     cat = await get_category(cat_id)
-    cat_name = cat["name"] if cat else cat_id.capitalize()
+    if not cat:
+        await callback_query.answer("ⓘ ᴛʜɪs ᴄᴀᴛᴇɢᴏʀʏ ɴᴏ ʟᴏɴɢᴇʀ ᴇxɪsᴛs!", show_alert=True)
+        return await cb_idx_cats(client, callback_query)
+
+    cat_name = cat["name"]
+    safe_name = html.escape(cat_name)
     total_posts = await total_indexed_posts_count(category_id=cat_id)
 
     caption = (
-        f"✦ <b>𝗜𝗡𝗗𝗘𝗫 𝗗𝗜𝗥𝗘𝗖𝗧𝗢𝗥𝗬 — [{cat_name}]</b>\n\n"
-        f"<blockquote>◍ <b>ᴄᴀᴛᴇɢᴏʀʏ</b> : {cat_name}\n"
+        f"✦ <b>𝗜𝗡𝗗𝗘𝗫 𝗗𝗜𝗥𝗘𝗖𝗧𝗢𝗥𝗬 — [{safe_name}]</b>\n\n"
+        f"<blockquote>◍ <b>ᴄᴀᴛᴇɢᴏʀʏ</b> : {safe_name}\n"
         f"◍ <b>ᴛᴏᴛᴀʟ ᴘᴏsᴛs</b> : {total_posts}</blockquote>\n"
         "<blockquote>≡ sᴇʟᴇᴄᴛ ᴀ ʟᴇᴛᴛᴇʀ ʙᴇʟᴏᴡ ᴛᴏ ʙʀᴏᴡsᴇ ɪɴᴅᴇxᴇᴅ ᴘᴏsᴛs.</blockquote>"
     )
@@ -572,10 +619,13 @@ async def cb_idx_cat(client: Bot, callback_query: CallbackQuery):
 
 @Bot.on_callback_query(filters.regex(r"^idx_let:([^:]+):([^:]+):(\d+)$"))
 async def cb_idx_letter(client: Bot, callback_query: CallbackQuery):
-    """Displays posts under a specific letter in a specific category."""
+    """Displays posts under a specific letter in a specific category with key and existence validation."""
     cat_id = callback_query.matches[0].group(1)
-    letter = callback_query.matches[0].group(2)
-    page = int(callback_query.matches[0].group(3))
+    letter = callback_query.matches[0].group(2).upper()
+    try:
+        page = max(0, int(callback_query.matches[0].group(3)))
+    except (ValueError, TypeError):
+        page = 0
 
     user_id = callback_query.from_user.id if callback_query.from_user else None
     if user_id:
@@ -591,8 +641,17 @@ async def cb_idx_letter(client: Bot, callback_query: CallbackQuery):
                 action_data={"command": "index"}
             )
 
+    if letter not in VALID_ALPHABET_KEYS:
+        return await callback_query.answer("ⓘ ɪɴᴠᴀʟɪᴅ ᴀʟᴘʜᴀʙᴇᴛ ᴋᴇʏ!", show_alert=True)
+
     cat = await get_category(cat_id)
-    cat_name = cat["name"] if cat else cat_id.capitalize()
+    if not cat:
+        await callback_query.answer("ⓘ ᴛʜɪs ᴄᴀᴛᴇɢᴏʀʏ ɴᴏ ʟᴏɴɢᴇʀ ᴇxɪsᴛs!", show_alert=True)
+        return await cb_idx_cats(client, callback_query)
+
+    cat_name = cat["name"]
+    safe_name = html.escape(cat_name)
+    safe_letter = html.escape(letter)
 
     all_posts = await get_all_indexed_posts(category_id=cat_id)
     matching = [
@@ -607,10 +666,10 @@ async def cb_idx_letter(client: Bot, callback_query: CallbackQuery):
 
     if not matching:
         caption = (
-            f"✦ <b>𝗜𝗡𝗗𝗘𝗫 𝗗𝗜𝗥𝗘𝗖𝗧𝗢𝗥𝗬 — [{cat_name}]</b>\n\n"
-            f"<blockquote>◍ <b>ᴄᴀᴛᴇɢᴏʀʏ</b> : {cat_name}\n"
-            f"◍ <b>ᴛᴏᴛᴀʟ ɪɴ</b> [{letter}] : 0</blockquote>\n"
-            f"<blockquote>≡ ɴᴏ ᴘᴏsᴛs ғᴏᴜɴᴅ sᴛᴀʀᴛɪɴɢ ᴡɪᴛʜ <b>{letter}</b>.</blockquote>"
+            f"✦ <b>𝗜𝗡𝗗𝗘𝗫 𝗗𝗜𝗥𝗘𝗖𝗧𝗢𝗥𝗬 — [{safe_name}]</b>\n\n"
+            f"<blockquote>◍ <b>ᴄᴀᴛᴇɢᴏʀʏ</b> : {safe_name}\n"
+            f"◍ <b>ᴛᴏᴛᴀʟ ɪɴ</b> [{safe_letter}] : 0</blockquote>\n"
+            f"<blockquote>≡ ɴᴏ ᴘᴏsᴛs ғᴏᴜɴᴅ sᴛᴀʀᴛɪɴɢ ᴡɪᴛʜ <b>{safe_letter}</b>.</blockquote>"
         )
         markup = InlineKeyboardMarkup([
             [InlineKeyboardButton("ʙᴀᴄᴋ", callback_data=f"idx_cat:{cat_id}", style=ButtonStyle.PRIMARY)]
@@ -623,12 +682,14 @@ async def cb_idx_letter(client: Bot, callback_query: CallbackQuery):
     start_idx = page * PAGE_SIZE
     page_items = matching[start_idx:start_idx + PAGE_SIZE]
 
+    # Compact callback data: idx_send:{pid} ensures <= 32 bytes (safely below Telegram's 64-byte limit)
     buttons = []
     for p in page_items:
-        title = p.get("index_title") or p.get("name")
+        title = str(p.get("index_title") or p.get("name") or "Untitled")
         pid = p["_id"]
+        btn_label = title[:52] + "..." if len(title) > 55 else title
         buttons.append([
-            InlineKeyboardButton(str(title), callback_data=f"idx_send:{pid}:{cat_id}:{letter}:{page}")
+            InlineKeyboardButton(btn_label, callback_data=f"idx_send:{pid}")
         ])
 
     if total_pages > 1:
@@ -645,9 +706,9 @@ async def cb_idx_letter(client: Bot, callback_query: CallbackQuery):
     ])
 
     caption = (
-        f"✦ <b>𝗜𝗡𝗗𝗘𝗫 𝗗𝗜𝗥𝗘𝗖𝗧𝗢𝗥𝗬 — [{cat_name}]</b>\n\n"
-        f"<blockquote>◍ <b>ᴄᴀᴛᴇɢᴏʀʏ</b> : {cat_name}\n"
-        f"◍ <b>ᴛᴏᴛᴀʟ ɪɴ</b> [{letter}] : {total_cat}</blockquote>\n"
+        f"✦ <b>𝗜𝗡𝗗𝗘𝗫 𝗗𝗜𝗥𝗘𝗖𝗧𝗢𝗥𝗬 — [{safe_name}]</b>\n\n"
+        f"<blockquote>◍ <b>ᴄᴀᴛᴇɢᴏʀʏ</b> : {safe_name}\n"
+        f"◍ <b>ᴛᴏᴛᴀʟ ɪɴ</b> [{safe_letter}] : {total_cat}</blockquote>\n"
         "<blockquote>≡ sᴇʟᴇᴄᴛ ᴀ ᴘᴏsᴛ ʙᴇʟᴏᴡ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ɪᴛs ᴄᴏɴᴛᴇɴᴛ.</blockquote>"
     )
     await safe_edit_panel(callback_query.message, caption, InlineKeyboardMarkup(buttons))
@@ -659,9 +720,9 @@ async def cb_idx_noop(client: Bot, callback_query: CallbackQuery):
     await callback_query.answer()
 
 
-@Bot.on_callback_query(filters.regex(r"^idx_send:([a-zA-Z0-9_-]+)"))
+@Bot.on_callback_query(filters.regex(r"^idx_send:([a-zA-Z0-9_-]+)(?::.*)?$"))
 async def cb_idx_send(client: Bot, callback_query: CallbackQuery):
-    """Sends the requested indexed post to the user and manages auto-delete with 6s rate limiting."""
+    """Sends the requested indexed post to the user and manages auto-delete with atomic rate limiting."""
     user_id = callback_query.from_user.id if callback_query.from_user else 0
     if user_id:
         from plugins.fsub import fsub_svc
@@ -676,33 +737,35 @@ async def cb_idx_send(client: Bot, callback_query: CallbackQuery):
                 action_data={"command": "index"}
             )
 
-    now = time.time()
-    last_sent = _user_send_cooldowns.get(user_id, 0.0)
-    elapsed = now - last_sent
-    if elapsed < RATE_LIMIT_COOLDOWN_SEC:
-        remaining = int(RATE_LIMIT_COOLDOWN_SEC - elapsed) + 1
-        return await callback_query.answer(
-            f"ⓘ ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ {remaining}s ʙᴇғᴏʀᴇ ʀᴇǫᴜᴇsᴛɪɴɢ ᴀɢᴀɪɴ!",
-            show_alert=True
-        )
-
     post_id = callback_query.matches[0].group(1)
+    if not post_id:
+        return await callback_query.answer("ⓘ ɪɴᴠᴀʟɪᴅ ᴘᴏsᴛ ɪᴅ!", show_alert=True)
+
+    # 1. Atomic Per-User Concurrency & Cooldown Check
+    async with _get_user_send_lock(user_id):
+        now = time.time()
+        last_sent = _user_send_cooldowns.get(user_id, 0.0)
+        elapsed = now - last_sent
+        if elapsed < RATE_LIMIT_COOLDOWN_SEC:
+            remaining = int(RATE_LIMIT_COOLDOWN_SEC - elapsed) + 1
+            return await callback_query.answer(
+                f"ⓘ ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ {remaining}s ʙᴇғᴏʀᴇ ʀᴇǫᴜᴇsᴛɪɴɢ ᴀɢᴀɪɴ!",
+                show_alert=True
+            )
+        # Atomically reserve lease timestamp
+        _user_send_cooldowns[user_id] = now
+        reservation_ts = now
+
     post = await get_managed_post(post_id)
     if not post:
+        # Roll back exact reservation if post does not exist
+        if _user_send_cooldowns.get(user_id) == reservation_ts:
+            _user_send_cooldowns.pop(user_id, None)
         return await callback_query.answer("ⓘ ᴘᴏsᴛ ɴᴏ ʟᴏɴɢᴇʀ ᴀᴠᴀɪʟᴀʙʟᴇ!", show_alert=True)
-
-    _user_send_cooldowns[user_id] = now
-    if len(_user_send_cooldowns) > 10000:
-        cutoff = now - 60.0
-        _user_send_cooldowns.clear()
 
     pic = post.get("pic")
     text = post.get("text")
     buttons_markup, _ = parse_buttons(post.get("buttons"), post["_id"])
-
-    has_pic = bool(pic or await get_post_media(post["_id"]))
-    if not has_pic and not text:
-        return await callback_query.answer("ⓘ ᴛʜɪs ᴘᴏsᴛ ʜᴀs ɴᴏ ᴄᴏɴᴛᴇɴᴛ ᴄᴏɴғɪɢᴜʀᴇᴅ ʏᴇᴛ!", show_alert=True)
 
     chat_id = callback_query.message.chat.id
     try:
@@ -713,24 +776,16 @@ async def cb_idx_send(client: Bot, callback_query: CallbackQuery):
 
     sent_msg = None
     try:
-        if has_pic:
-            sent_msg = await send_post_photo_safely(
-                client=client,
-                chat_id=chat_id,
-                post=post,
-                caption=text or "",
-                reply_markup=buttons_markup,
-                parse_mode=ParseMode.HTML
-            )
-            if not sent_msg and text:
-                sent_msg = await client.send_message(
-                    chat_id=chat_id,
-                    text=text,
-                    reply_markup=buttons_markup,
-                    parse_mode=ParseMode.HTML,
-                    link_preview_options=NO_PREVIEW
-                )
-        elif text:
+        # Delegate media resolution directly to send_post_photo_safely to avoid redundant MongoDB binary fetches
+        sent_msg = await send_post_photo_safely(
+            client=client,
+            chat_id=chat_id,
+            post=post,
+            caption=text or "",
+            reply_markup=buttons_markup,
+            parse_mode=ParseMode.HTML
+        )
+        if not sent_msg and text:
             sent_msg = await client.send_message(
                 chat_id=chat_id,
                 text=text,
@@ -740,6 +795,9 @@ async def cb_idx_send(client: Bot, callback_query: CallbackQuery):
             )
 
         if sent_msg:
+            # Commit the permanent cooldown timestamp
+            _record_send_cooldown(user_id, time.time())
+
             if autodel_enabled and autodel_timer > 0:
                 from database.database import SHADOWEDTOMB
                 notice_msg = None
@@ -769,9 +827,18 @@ async def cb_idx_send(client: Bot, callback_query: CallbackQuery):
                 )
                 return await callback_query.answer(f"sᴇɴᴛ! (ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇs ɪɴ {convert_time(autodel_timer)})")
             return await callback_query.answer("sᴇɴᴛ!")
+        else:
+            # Roll back provisional reservation lease on delivery failure
+            if _user_send_cooldowns.get(user_id) == reservation_ts:
+                _user_send_cooldowns.pop(user_id, None)
+            return await callback_query.answer("ⓘ ғᴀɪʟᴇᴅ ᴛᴏ ᴅᴇʟɪᴠᴇʀ ᴘᴏsᴛ. ᴘʟᴇᴀsᴇ ᴛʀʏ ᴀɢᴀɪɴ.", show_alert=True)
     except FloodWait as fw:
+        if _user_send_cooldowns.get(user_id) == reservation_ts:
+            _user_send_cooldowns.pop(user_id, None)
         logger.warning(f"[index] FloodWait of {fw.value}s encountered")
         await callback_query.answer(f"ⓘ ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ {fw.value}s (ᴛᴇʟᴇɢʀᴀᴍ ʀᴀᴛᴇ ʟɪᴍɪᴛ).", show_alert=True)
     except Exception as e:
-        logger.error(f"[index] send message error: {e}")
-        await callback_query.answer(f"ⓘ ғᴀɪʟᴇᴅ ᴛᴏ sᴇɴᴅ: {e}", show_alert=True)
+        if _user_send_cooldowns.get(user_id) == reservation_ts:
+            _user_send_cooldowns.pop(user_id, None)
+        logger.error(f"[index] send message error: {e}", exc_info=True)
+        await callback_query.answer("ⓘ ғᴀɪʟᴇᴅ ᴛᴏ sᴇɴᴅ ᴘᴏsᴛ. ᴘʟᴇᴀsᴇ ᴛʀʏ ᴀɢᴀɪɴ ʟᴀᴛᴇʀ.", show_alert=True)
