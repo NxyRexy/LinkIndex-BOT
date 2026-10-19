@@ -33,5 +33,6 @@ coloredlogs>=15.0.0
 # Optional Analytics 
 numpy==1.26.4
 matplotlib==3.8.3
+pytz==2026.5
 
 # ==================== END OF REQUIREMENTS ====================
