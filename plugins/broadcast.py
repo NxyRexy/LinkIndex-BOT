@@ -38,7 +38,7 @@ from pyrogram.types import (
 )
 
 from config import Config
-from helper.database import SHADOWEDTOMB
+from database.database import SHADOWEDTOMB
 
 log = logging.getLogger("Broadcast")
 
