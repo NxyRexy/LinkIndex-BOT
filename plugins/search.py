@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import html
 import logging
 import re
@@ -64,11 +65,13 @@ async def get_searchable_posts() -> List[dict]:
         return _posts_cache[0]
 
     async with _posts_cache_lock:
+        now = time.time()
         if _posts_cache and (now - _posts_cache[1]) < POSTS_CACHE_TTL:
             return _posts_cache[0]
         try:
             posts = await get_all_managed_posts()
-            _posts_cache = (posts, now)
+            # Capture timestamp after retrieval completes so DB latency doesn't consume TTL
+            _posts_cache = (posts, time.time())
             return posts
         except Exception as e:
             logger.error(f"[search] Failed to fetch searchable posts: {e}")
@@ -82,7 +85,7 @@ def invalidate_search_cache() -> None:
 
 
 def _cleanup_expired_sessions() -> None:
-    """Purges expired search sessions and DM wizard states, with LRU eviction."""
+    """Purges expired search sessions and DM wizard states, with balanced LRU eviction."""
     now = time.time()
     expired_sids = [
         sid for sid, data in _search_sessions.items()
@@ -98,13 +101,14 @@ def _cleanup_expired_sessions() -> None:
     for uid in expired_uids:
         _search_user_states.pop(uid, None)
 
-    # LRU eviction if active sessions still exceed maximum capacity
+    # Precise LRU eviction: remove only excess entries + modest safety buffer
     if len(_search_sessions) > MAX_SESSIONS:
+        excess = len(_search_sessions) - MAX_SESSIONS + 10
         sorted_sids = sorted(
             _search_sessions.keys(),
             key=lambda k: _search_sessions[k].get("last_active", 0)
         )
-        for sid in sorted_sids[:int(MAX_SESSIONS * 0.2)]:
+        for sid in sorted_sids[:excess]:
             _search_sessions.pop(sid, None)
 
 
@@ -122,7 +126,7 @@ def get_session(search_id: str) -> Optional[Dict[str, Any]]:
 
 
 def _post_timestamp(post: dict) -> float:
-    """Extracts a reliable, comparable Unix timestamp from post record."""
+    """Extracts a reliable, comparable Unix timestamp from post record across all formats."""
     cat = post.get("created_at")
     if isinstance(cat, (int, float)):
         return float(cat)
@@ -131,10 +135,22 @@ def _post_timestamp(post: dict) -> float:
             return cat.timestamp()
         except Exception:
             pass
+    if isinstance(cat, str) and cat:
+        try:
+            clean_str = cat.replace("Z", "+00:00").replace(" ", "T")
+            return datetime.datetime.fromisoformat(clean_str).timestamp()
+        except Exception:
+            pass
     oid = post.get("_id")
     if hasattr(oid, "generation_time"):
         try:
             return oid.generation_time.timestamp()
+        except Exception:
+            pass
+    elif isinstance(oid, str) and len(oid) == 24:
+        try:
+            from bson import ObjectId
+            return ObjectId(oid).generation_time.timestamp()
         except Exception:
             pass
     return 0.0
@@ -146,8 +162,8 @@ def _post_timestamp(post: dict) -> float:
 
 def damerau_levenshtein_ratio(s1: str, s2: str) -> float:
     """
-    Computes Damerau-Levenshtein similarity ratio (0.0 to 1.0) with transposition support.
-    Uses 2D array representation for optimal speed and minimal memory allocations.
+    Computes Optimal String Alignment (restricted Damerau-Levenshtein) similarity ratio
+    (0.0 to 1.0) with adjacent transposition support using a fast 2D matrix.
     """
     s1, s2 = s1.lower(), s2.lower()
     if s1 == s2:
@@ -175,7 +191,7 @@ def damerau_levenshtein_ratio(s1: str, s2: str) -> float:
                 d[i][j] + cost          # substitution
             )
             if i > 1 and j > 1 and s1[i - 1] == s2[j - 2] and s1[i - 2] == s2[j - 1]:
-                d[i + 1][j + 1] = min(d[i + 1][j + 1], d[i - 1][j - 1] + cost)  # transposition
+                d[i + 1][j + 1] = min(d[i + 1][j + 1], d[i - 1][j - 1] + cost)  # adjacent transposition
 
     dist = d[len1 + 1][len2 + 1]
     return max(0.0, 1.0 - (dist / max(len1, len2)))
@@ -249,21 +265,36 @@ def calculate_relevance(query: str, post: dict) -> float:
 def find_fuzzy_suggestion(query: str, posts: List[dict]) -> Tuple[Optional[dict], float]:
     """
     Finds the closest fuzzy match suggestion when 0 direct matches are found.
-    Uses token-level similarity and title prefix matching to reliably handle
-    multi-word misspellings (e.g. 'alay' -> 'Alya', 'alya somtimes' -> 'Alya Sometimes').
+    Uses candidate character-overlap pre-filtering and token alignment to reliably
+    handle multi-word misspellings without scanning thousands of candidates.
     """
     q_clean = unicodedata.normalize('NFKD', query).lower().strip()
     if not q_clean or len(q_clean) < 3:
         return None, 0.0
 
+    q_chars = set(q_clean.replace(" ", ""))
     q_words = [w for w in re.split(r'\W+', q_clean) if len(w) >= 3]
-    best_ratio = 0.0
-    best_post = None
+    min_overlap = min(2, len(q_chars))
 
+    candidates: List[Tuple[int, dict]] = []
     for p in posts:
         name = unicodedata.normalize('NFKD', str(p.get("index_title") or p.get("name") or "")).lower().strip()
         if not name:
             continue
+        p_chars = set(name.replace(" ", ""))
+        overlap = len(q_chars.intersection(p_chars))
+        if overlap >= min_overlap:
+            candidates.append((overlap, p))
+
+    # Sort by character overlap count descending and take top 50 most promising candidates
+    candidates.sort(key=lambda c: -c[0])
+    top_candidates = [c[1] for c in candidates[:50]]
+
+    best_ratio = 0.0
+    best_post = None
+
+    for p in top_candidates:
+        name = unicodedata.normalize('NFKD', str(p.get("index_title") or p.get("name") or "")).lower().strip()
 
         # 1. Compare against whole title
         whole_ratio = damerau_levenshtein_ratio(q_clean, name)
@@ -395,7 +426,7 @@ def build_search_keyboard(
 
     # Bottom navigation row
     keyboard.append([
-        InlineKeyboardButton("ʙʀᴏᴡsᴇ ɪɴᴅᴇ𝗫", callback_data="idx_cats", style=ButtonStyle.PRIMARY),
+        InlineKeyboardButton("ʙʀᴏᴡsᴇ", callback_data="idx_cats", style=ButtonStyle.PRIMARY),
         InlineKeyboardButton("Cʟᴏsᴇ", callback_data="close_str", style=ButtonStyle.DANGER)
     ])
     return InlineKeyboardMarkup(keyboard)
@@ -468,17 +499,19 @@ async def execute_search_and_reply(
         if suggestion:
             s_title = str(suggestion.get("index_title") or suggestion.get("name") or "Untitled")
             s_id = suggestion["_id"]
-            safe_s_title = html.escape(s_title)
+            # Constrain suggestion label to prevent exceeding Telegram caption limits
+            s_title_display = s_title[:57] + "..." if len(s_title) > 60 else s_title
+            safe_s_title = html.escape(s_title_display)
             caption_lines.append(f"\n<blockquote>◍ <b>ᴅɪᴅ ʏᴏᴜ ᴍᴇᴀɴ:</b> <code>{safe_s_title}</code>?</blockquote>")
             buttons.append([
-                InlineKeyboardButton(s_title, callback_data=f"idx_send:{s_id}", style=ButtonStyle.PRIMARY)
+                InlineKeyboardButton(s_title_display, callback_data=f"idx_send:{s_id}", style=ButtonStyle.PRIMARY)
             ])
 
         caption_lines.append("\n<blockquote>≡ ᴛʀʏ ᴀ ᴅɪғғᴇʀᴇɴᴛ ᴋᴇʏᴡᴏʀᴅ ᴏʀ ʙʀᴏᴡsᴇ ᴛʜᴇ ᴄᴀᴛᴇɢᴏʀɪᴇs ʙᴇʟᴏᴡ.</blockquote>")
         caption = "\n".join(caption_lines)
 
         buttons.append([
-            InlineKeyboardButton("ʙʀᴏᴡsᴇ ɪɴᴅᴇ𝗫", callback_data="idx_cats", style=ButtonStyle.PRIMARY),
+            InlineKeyboardButton("ʙʀᴏᴡsᴇ", callback_data="idx_cats", style=ButtonStyle.PRIMARY),
             InlineKeyboardButton("Cʟᴏsᴇ", callback_data="close_str", style=ButtonStyle.DANGER)
         ])
         markup = InlineKeyboardMarkup(buttons)
@@ -604,7 +637,7 @@ async def search_command(client: Bot, message: Message):
             "<blockquote>◍ <b>ɪɴᴛᴇʀᴀᴄᴛɪᴠᴇ ᴍᴏᴅᴇ:</b> sᴇɴᴅ ᴀɴʏ ᴛɪᴛʟᴇ ᴏʀ ᴋᴇʏᴡᴏʀᴅ ɴᴏᴡ ɪɴ ᴄʜᴀᴛ ᴛᴏ sᴇᴀʀᴄʜ ɪɴsᴛᴀɴᴛʟʏ!</blockquote>"
         )
         markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton("ʙʀᴏᴡsᴇ ɪɴᴅᴇ𝗫", callback_data="idx_cats", style=ButtonStyle.PRIMARY)],
+            [InlineKeyboardButton("ʙʀᴏᴡsᴇ", callback_data="idx_cats", style=ButtonStyle.PRIMARY)],
             [InlineKeyboardButton("Cʟᴏsᴇ", callback_data="close_str", style=ButtonStyle.DANGER)]
         ])
         sent_wiz = None
@@ -673,7 +706,7 @@ async def handle_dm_interactive_search(client: Bot, message: Message):
 
 @Bot.on_callback_query(filters.regex(r"^sch:([a-zA-Z0-9_-]+):(\d+)(?::([a-z]+))?$"))
 async def cb_search_page(client: Bot, callback_query: CallbackQuery):
-    """Handles pagination for search results."""
+    """Handles pagination for search results with strict sort validation."""
     match = callback_query.matches[0]
     user_id = callback_query.from_user.id if callback_query.from_user else None
     if user_id:
@@ -691,11 +724,14 @@ async def cb_search_page(client: Bot, callback_query: CallbackQuery):
 
     search_id = match.group(1)
     page = int(match.group(2))
-    sort_by = match.group(3) or "rel"
 
     session = get_session(search_id)
     if not session:
         return await callback_query.answer("ⓘ sᴇᴀʀᴄʜ sᴇssɪᴏɴ ᴇxᴘɪʀᴇᴅ. ᴘʟᴇᴀsᴇ sᴇᴀʀᴄʜ ᴀɢᴀɪɴ!", show_alert=True)
+
+    # Strictly validate incoming sort parameter against allowed options and session state
+    raw_sort = match.group(3)
+    sort_by = raw_sort if raw_sort in ("rel", "az", "new") else session.get("sort", "rel")
 
     query = session["query"]
     safe_query = html.escape(query)
@@ -714,7 +750,10 @@ async def cb_search_page(client: Bot, callback_query: CallbackQuery):
         "<blockquote>≡ sᴇʟᴇᴄᴛ ᴀ ᴘᴏsᴛ ʙᴇʟᴏᴡ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ɪᴛs ᴄᴏɴᴛᴇɴᴛ:</blockquote>"
     )
     markup = build_search_keyboard(search_id, results, page=page, sort_by=sort_by)
-    await safe_edit_panel(callback_query.message, caption, markup)
+    try:
+        await safe_edit_panel(callback_query.message, caption, markup)
+    except Exception as e:
+        logger.debug(f"[search] cb_search_page edit: {e}")
     await callback_query.answer()
 
 
@@ -749,6 +788,9 @@ async def cb_search_sort(client: Bot, callback_query: CallbackQuery):
 
     sort_label = "Relevance" if new_sort == "rel" else ("A-Z" if new_sort == "az" else "Newest")
 
+    if session.get("sort") == new_sort:
+        return await callback_query.answer(f"ᴀʟʀᴇᴀᴅʏ sᴏʀᴛᴇᴅ ʙʏ {sort_label.upper()}!")
+
     # Fast in-memory re-sort without database rescans or score recalculations
     sorted_posts = _sort_scored_posts(session["scored"], sort_by=new_sort)
     session["posts"] = sorted_posts
@@ -769,7 +811,10 @@ async def cb_search_sort(client: Bot, callback_query: CallbackQuery):
         "<blockquote>≡ sᴇʟᴇᴄᴛ ᴀ ᴘᴏsᴛ ʙᴇʟᴏᴡ ᴛᴏ ʀᴇᴄᴇɪᴠᴇ ɪᴛs ᴄᴏɴᴛᴇɴᴛ:</blockquote>"
     )
     markup = build_search_keyboard(search_id, sorted_posts, page=page, sort_by=new_sort)
-    await safe_edit_panel(callback_query.message, caption, markup)
+    try:
+        await safe_edit_panel(callback_query.message, caption, markup)
+    except Exception as e:
+        logger.debug(f"[search] cb_search_sort edit: {e}")
     await callback_query.answer(f"sᴏʀᴛᴇᴅ ʙʏ {sort_label.upper()}!")
 
 
