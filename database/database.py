@@ -1,4 +1,25 @@
+"""
+DATABASE LAYER MODERNIZATION
+============================
+High-concurrency, resilient, and observable MongoDB layer for LinkShare.
 
+Section Order:
+A. Module docstring, goals, and public API architecture.
+B. Imports, type aliases, constants, and config validation.
+C. Mongo client lifecycle and centralized collection registry.
+D. Shared helpers: UTC clock, ID validation, structured logging.
+E. Index definitions and idempotent ensure_indexes().
+F. Schema-version metadata and audit helpers.
+G. User profile and moderation repository.
+H. Admin repository.
+I. Channel and invite-link repository.
+J. Force-subscription repository (Rexy).
+K. Managed-post and auto-reply repository.
+L. Post settings and connected-group repository (CGC).
+M. Broadcast checkpoint & ledger repository.
+N. Durable auto-delete queue and resilient worker lifecycle.
+O. Diagnostics, shutdown, and backward-compatibility facades (SHADOWEDTOMB).
+"""
 
 from __future__ import annotations
 
@@ -61,12 +82,15 @@ _ALLOWED_POST_UPDATE_KEYS = frozenset({
     "name_lower",
     "auto_reply",
     "pic",
+    "bot_file_ids",
     "text",
     "buttons",
     "alerts",
     "indexed",
     "index_title",
     "index_title_lower",
+    "category",
+    "category_lower",
     "updated_at",
 })
 
@@ -92,6 +116,7 @@ COL_BROADCAST_LEDGER = "broadcast_ledger"
 COL_AUTO_DELETE = "auto_delete"
 COL_SCHEMA_METADATA = "schema_metadata"
 COL_CATEGORIES = "categories"
+COL_POST_MEDIA = "post_media"
 
 # Primary Client & Database Handles
 dbclient = motor.motor_asyncio.AsyncIOMotorClient(
@@ -120,6 +145,7 @@ broadcast_ledger = database[COL_BROADCAST_LEDGER]
 auto_delete = database[COL_AUTO_DELETE]
 schema_metadata = database[COL_SCHEMA_METADATA]
 categories_collection = database[COL_CATEGORIES]
+post_media_collection = database[COL_POST_MEDIA]
 
 # ==============================================================================
 # D. SHARED HELPERS: UTC CLOCK, ID VALIDATION, STRUCTURED LOGGING
@@ -893,13 +919,54 @@ async def update_managed_post(post_id: str, updates: dict) -> bool:
 
 
 async def delete_managed_post(post_id: str) -> bool:
-    """Deletes a managed post."""
+    """Deletes a managed post and its persistent binary media."""
     if not post_id:
         return False
     res = await managed_posts_collection.delete_one({"_id": post_id})
+    await delete_post_media(post_id)
     invalidate_auto_reply_cache()
     invalidate_indexed_posts_cache()
     return res.deleted_count > 0
+
+
+async def save_post_media(post_id: str, data: bytes, mime_type: str = "image/jpeg") -> bool:
+    """Stores binary image data in MongoDB so media persists across bot token changes."""
+    if not post_id or not data:
+        return False
+    res = await post_media_collection.update_one(
+        {"_id": post_id},
+        {"$set": {"data": data, "mime_type": mime_type, "updated_at": utcnow()}},
+        upsert=True
+    )
+    return bool(res)
+
+
+async def get_post_media(post_id: str) -> Optional[bytes]:
+    """Retrieves binary image data for a post."""
+    if not post_id:
+        return None
+    doc = await post_media_collection.find_one({"_id": post_id})
+    return doc.get("data") if doc else None
+
+
+async def delete_post_media(post_id: str) -> bool:
+    """Deletes binary media associated with a post."""
+    if not post_id:
+        return False
+    res = await post_media_collection.delete_one({"_id": post_id})
+    return res.deleted_count > 0
+
+
+async def set_post_bot_file_id(post_id: str, bot_id: Union[int, str], file_id: str) -> None:
+    """Associates a bot-specific file_id to a post for instant zero-bandwidth sends."""
+    if not post_id or not bot_id or not file_id:
+        return
+    await managed_posts_collection.update_one(
+        {"_id": post_id},
+        {"$set": {f"bot_file_ids.{bot_id}": file_id, "updated_at": utcnow()}}
+    )
+    invalidate_auto_reply_cache()
+    invalidate_indexed_posts_cache()
 
 
 async def find_auto_reply_post(trigger_text: str) -> Optional[dict]:
