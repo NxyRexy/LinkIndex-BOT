@@ -972,12 +972,12 @@ class CallbackSessionEngine:
                 session.previous_nonce_expiry = 0.0
 
         if session.owner_id != user_id and user_id != OWNER_ID:
-            await query.answer("🚫 Yᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴀᴜᴛʜᴏʀɪᴢᴇᴅ ᴛᴏ ɪɴᴛᴇʀᴀᴄᴛ ᴡɪᴛʜ ᴛʜɪs ᴘᴀɴᴇʟ.", show_alert=True)
+            await query.answer("ⓘ Yᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴀᴜᴛʜᴏʀɪᴢᴇᴅ ᴛᴏ ɪɴᴛᴇʀᴀᴄᴛ ᴡɪᴛʜ ᴛʜɪs ᴘᴀɴᴇʟ.", show_alert=True)
             return None
 
         if require_sudo:
             if not await auth_engine.is_authorized_admin(user_id):
-                await query.answer("🚫 Aᴅᴍɪɴ ᴀᴜᴛʜᴏʀɪᴢᴀᴛɪᴏɴ ʀᴇǫᴜɪʀᴇᴅ.", show_alert=True)
+                await query.answer("ⓘ Aᴅᴍɪɴ ᴀᴜᴛʜᴏʀɪᴢᴀᴛɪᴏɴ ʀᴇǫᴜɪʀᴇᴅ.", show_alert=True)
                 return None
 
         return session
@@ -1595,6 +1595,28 @@ class FsubService:
         channels = await self.list_channels()
         return await evaluate_user_access(client, user_id, channels)
 
+    async def resume_unlocked_action(self, client: Client, message: Message, user: Any, action_data: dict) -> None:
+        """Dispatches the appropriate resumed panel or payload once the user unlocks fsub."""
+        payload = action_data.get("payload") if action_data else None
+        cmd = action_data.get("command") if action_data else None
+        chat_id = message.chat.id
+        if payload:
+            from plugins.start import process_start_payload
+            await process_start_payload(client, chat_id, user, payload)
+        elif cmd == "index":
+            from plugins.index import send_index_panel
+            await send_index_panel(client, chat_id)
+        elif cmd == "search":
+            from plugins.search import execute_search_and_reply, search_command
+            query = action_data.get("query")
+            if query:
+                await execute_search_and_reply(client, message, query)
+            else:
+                await search_command(client, message)
+        else:
+            from plugins.start import send_start_panel
+            await send_start_panel(client, chat_id, user)
+
     async def render_not_joined(
         self,
         client: Client,
@@ -1603,6 +1625,7 @@ class FsubService:
         user_id: Optional[int] = None,
         payload: Optional[str] = None,
         decision: Optional[VerificationDecision] = None,
+        action_data: Optional[dict] = None,
     ) -> None:
         effective_user_id = user_id or (message.from_user.id if message.from_user else None)
         if not effective_user_id or rate_limiter.is_render_limited(effective_user_id):
@@ -1618,15 +1641,15 @@ class FsubService:
             channels = all_channels
         req_mode = await self.get_request_fsub()
 
-        action_data = {}
+        action_dict = dict(action_data) if action_data else {}
         if payload:
-            action_data["payload"] = payload
+            action_dict["payload"] = payload
 
         user_session = await session_engine.create_session(
             owner_id=effective_user_id,
             chat_id=message.chat.id,
             channel_snapshot=channels,
-            action_data=action_data,
+            action_data=action_dict,
             custom_ttl=600.0,
         )
 
@@ -1639,12 +1662,7 @@ class FsubService:
             if not channel_btns:
                 logger.info(f"[fsub.ui] No valid channel buttons could be generated for user {effective_user_id}; bypassing fsub.")
                 await session_engine.invalidate(user_session.session_id)
-                if payload:
-                    from plugins.start import process_start_payload
-                    return await process_start_payload(client, message.chat.id, message.from_user, payload)
-                else:
-                    from plugins.start import send_start_panel
-                    return await send_start_panel(client, message.chat.id, message.from_user)
+                return await self.resume_unlocked_action(client, message, message.from_user, action_dict)
 
             await render_fsub_ui(
                 client,
@@ -1698,7 +1716,7 @@ async def build_fsub_buttons(
         check_cb = f"fsub:check:{session.session_id}:{session.nonce}"
     else:
         check_cb = "fsub:check:direct:0"
-    rows.append([InlineKeyboardButton("✓ Cʜᴇᴄᴋ Aᴄᴄᴇss", callback_data=check_cb, style=ButtonStyle.PRIMARY)])
+    rows.append([InlineKeyboardButton("Cʜᴇᴄᴋ Aᴄᴄᴇss", callback_data=check_cb, style=ButtonStyle.PRIMARY)])
 
     return rows
 
@@ -1722,10 +1740,10 @@ async def render_fsub_ui(
     joined_count = max(0, total_channels - missing_count)
     force_message = (
         f"<blockquote><b>◈ Hᴇʏ</b> {user_mention} × </blockquote>\n\n"
-        f"›› <b>Sᴛᴀᴛᴜs</b> ▹ 🔴 Nᴏᴛ Sᴜʙsᴄʀɪʙᴇᴅ\n"
+        f"›› <b>Sᴛᴀᴛᴜs</b> ▹ ✗ Nᴏᴛ Sᴜʙsᴄʀɪʙᴇᴅ\n"
         f"›› <b>Cʜᴀɴɴᴇʟs</b> ▹ {joined_count}/{total_channels}\n"
         f"›› <b>Rᴇᴍᴀɪɴɪɴɢ</b> ▹ {missing_count} Cʜᴀɴɴᴇʟ(s)\n\n"
-        f"<b><blockquote>‼️ ʟᴏᴏᴋs ʟɪᴋᴇ ʏᴏᴜ ʜᴀᴠᴇɴ'ᴛ sᴜʙsᴄʀɪʙᴇᴅ ʏᴇᴛ, ᴊᴏɪɴ ᴛʜᴇ ʀᴇǫᴜɪʀᴇᴅ ᴄʜᴀɴɴᴇʟ ʙᴇʟᴏᴡ ᴛᴏ ɢᴇᴛ ᴀᴄᴄᴇss ᴀɴᴅ ᴄʜᴇᴄᴋ ᴀɢᴀɪɴ.</b></blockquote>"
+        f"<b><blockquote>≡ ʟᴏᴏᴋs ʟɪᴋᴇ ʏᴏᴜ ʜᴀᴠᴇɴ'ᴛ sᴜʙsᴄʀɪʙᴇᴅ ʏᴇᴛ, ᴊᴏɪɴ ᴛʜᴇ ʀᴇǫᴜɪʀᴇᴅ ᴄʜᴀɴɴᴇʟ ʙᴇʟᴏᴡ ᴛᴏ ɢᴇᴛ ᴀᴄᴄᴇss ᴀɴᴅ ᴄʜᴇᴄᴋ ᴀɢᴀɪɴ.</b></blockquote>"
     )
 
     try:
@@ -2423,22 +2441,16 @@ async def _handle_cb_user_check(
 
     # If no channels are active, unlock immediately
     if not channels:
-        payload = session.action_data.get("payload") if session else None
-        await q.answer("🎉 Aᴄᴄᴇss Gʀᴀɴᴛᴇᴅ!", show_alert=False)
+        await q.answer("✓ Aᴄᴄᴇss Gʀᴀɴᴛᴇᴅ!", show_alert=False)
         try:
             await q.message.delete()
         except Exception:
             pass
         if bool(q.message and q.message.chat and q.message.chat.type == ChatType.PRIVATE):
             try:
-                if payload:
-                    from plugins.start import process_start_payload
-                    await process_start_payload(client, q.message.chat.id, q.from_user, payload)
-                else:
-                    from plugins.start import send_start_panel
-                    await send_start_panel(client, q.message.chat.id, q.from_user)
+                await fsub_svc.resume_unlocked_action(client, q.message, q.from_user, session.action_data if session else {})
             except Exception as e:
-                logger.error(f"[fsub.cb] Failed to send /start panel: {e}")
+                logger.error(f"[fsub.cb] Failed to send unlocked panel: {e}")
         return
 
     # 3. Direct Telegram evaluation
@@ -2456,7 +2468,7 @@ async def _handle_cb_user_check(
 
     # Access Granted: Delete blocked panel and deliver link or send /start panel
     if decision.outcome == AccessOutcome.ALLOW:
-        payload = session.action_data.get("payload") if session else None
+        action_dict = dict(session.action_data) if session else {}
         if session:
             await session_engine.invalidate(session.session_id)
         await q.answer("Aᴄᴄᴇss Gʀᴀɴᴛᴇᴅ !", show_alert=False)
@@ -2466,12 +2478,7 @@ async def _handle_cb_user_check(
             pass
         if not is_shared_chat:
             try:
-                if payload:
-                    from plugins.start import process_start_payload
-                    await process_start_payload(client, q.message.chat.id, q.from_user, payload)
-                else:
-                    from plugins.start import send_start_panel
-                    await send_start_panel(client, q.message.chat.id, q.from_user)
+                await fsub_svc.resume_unlocked_action(client, q.message, q.from_user, action_dict)
             except Exception as e:
                 logger.error(f"[fsub.cb] Failed to send unlocked panel: {e}")
         return
@@ -2503,6 +2510,7 @@ async def _handle_cb_user_check(
         if any(getattr(btn, "url", None) for btn in row)
     ]
     if not channel_btns:
+        action_dict = dict(session.action_data) if session else {}
         if session:
             await session_engine.invalidate(session.session_id)
         await q.answer("✓ Access granted!", show_alert=False)
@@ -2510,21 +2518,16 @@ async def _handle_cb_user_check(
             await q.message.delete()
         except Exception:
             pass
-        if payload:
-            from plugins.start import process_start_payload
-            return await process_start_payload(client, q.message.chat.id, q.from_user, payload)
-        else:
-            from plugins.start import send_start_panel
-            return await send_start_panel(client, q.message.chat.id, q.from_user)
+        return await fsub_svc.resume_unlocked_action(client, q.message, q.from_user, action_dict)
 
     markup = InlineKeyboardMarkup(buttons)
 
     caption = (
         f"<blockquote><b>◈ Hᴇʏ</b> {q.from_user.mention} × </blockquote>\n\n"
-        f"›› <b>Sᴛᴀᴛᴜs</b> ▹ 🔴 Nᴏᴛ Sᴜʙsᴄʀɪʙᴇᴅ\n"
+        f"›› <b>Sᴛᴀᴛᴜs</b> ▹ ✗ Nᴏᴛ Sᴜʙsᴄʀɪʙᴇᴅ\n"
         f"›› <b>Cʜᴀɴɴᴇʟs</b> ▹ 0/{len(channel_btns)}\n"
         f"›› <b>Rᴇᴍᴀɪɴɪɴɢ</b> ▹ {len(channel_btns)} Cʜᴀɴɴᴇʟ(s)\n\n"
-        f"<b><blockquote>‼️ ʟᴏᴏᴋs ʟɪᴋᴇ ʏᴏᴜ ʜᴀᴠᴇɴ'ᴛ sᴜʙsᴄʀɪʙᴇᴅ ʏᴇᴛ, ᴊᴏɪɴ ᴛʜᴇ ʀᴇǫᴜɪʀᴇᴅ ᴄʜᴀɴɴᴇʟ ʙᴇʟᴏᴡ ᴛᴏ ɢᴇᴛ ᴀᴄᴄᴇss ᴀɴᴅ ᴄʜᴇᴄᴋ ᴀɢᴀɪɴ.</b></blockquote>"
+        f"<b><blockquote>≡ ʟᴏᴏᴋs ʟɪᴋᴇ ʏᴏᴜ ʜᴀᴠᴇɴ'ᴛ sᴜʙsᴄʀɪʙᴇᴅ ʏᴇᴛ, ᴊᴏɪɴ ᴛʜᴇ ʀᴇǫᴜɪʀᴇᴅ ᴄʜᴀɴɴᴇʟ ʙᴇʟᴏᴡ ᴛᴏ ɢᴇᴛ ᴀᴄᴄᴇss ᴀɴᴅ ᴄʜᴇᴄᴋ ᴀɢᴀɪɴ.</b></blockquote>"
     )
 
     await q.answer(
