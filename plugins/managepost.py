@@ -1826,10 +1826,20 @@ async def cb_mp_text_replace(client: Bot, callback_query: CallbackQuery):
     caption = (
         f"✦ <b>𝗦𝗘𝗧 𝗧𝗘𝗫𝗧 — [{post['name']}]</b>\n\n"
         "<blockquote>◍ sᴇɴᴅ ʏᴏᴜʀ ᴍᴇssᴀɢᴇ ᴅɪʀᴇᴄᴛʟʏ ɪɴ ᴅᴍ ᴡɪᴛʜɪɴ 2 ᴍɪɴᴜᴛᴇs.\n"
-        "◍ ᴛᴇʟᴇɢʀᴀᴍ ǫᴜᴏᴛᴇs (ʙʟᴏᴄᴋǫᴜᴏᴛᴇ) ᴀɴᴅ ʙᴏʟᴅ ᴀʀᴇ ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ ᴄᴀᴘᴛᴜʀᴇᴅ.\n"
-        "◍ <b>ʙᴜᴛᴛᴏɴs ɪɴ ᴛᴇxᴛ:</b> <code>[Button Text](https://t.me/example)</code>\n"
-        "◍ <b>ᴄᴏʟᴏʀs:</b> <code>[Button (RED)](url)</code>, <code>[Button (GREEN)](url)</code>, <code>[Button (BLUE)](url)</code></blockquote>\n"
-        "<blockquote>≡ sᴇɴᴅ ᴛʜᴇ ᴛᴇxᴛ ɴᴏᴡ ᴏʀ ᴄʟɪᴄᴋ ʙᴀᴄᴋ ᴛᴏ ᴄᴀɴᴄᴇʟ.</blockquote>"
+        "◍ ʙᴏʟᴅ, ɪᴛᴀʟɪᴄs, ǫᴜᴏᴛᴇs ᴀɴᴅ ʟɪɴᴋs ᴀʀᴇ ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ ᴘʀᴇsᴇʀᴠᴇᴅ.</blockquote>\n\n"
+        "‣ <b>ʙᴜᴛᴛᴏɴs ɪɴ ᴛᴇxᴛ :</b>\n"
+        "<blockquote><code>[Button Text](https://t.me/link)</code></blockquote>\n"
+        "‣ <b>sᴀᴍᴇ-ʀᴏᴡ ʙᴜᴛᴛᴏɴs :</b>\n"
+        "<blockquote><code>[Btn 1](t.me/l1) [Btn 2](t.me/l2)</code></blockquote>\n"
+        "‣ <b>ᴄᴏʟᴏʀs :</b>\n"
+        "<blockquote><code>[Btn (RED)](url)</code> • <code>[Btn (GREEN)](url)</code> • <code>[Btn (BLUE)](url)</code></blockquote>\n"
+        "‣ <b>ᴘᴏsɪᴛɪᴏɴ & ᴀʟɪɢɴᴍᴇɴᴛ :</b>\n"
+        "<blockquote><code>(LEFT)</code>, <code>(CENTER)</code>, <code>(RIGHT)</code> — ᴀʟɪɢɴs ʙᴜᴛᴛᴏɴs ʜᴏʀɪᴢᴏɴᴛᴀʟʟʏ\n"
+        "<code>{buttons}</code> — ᴇᴍʙᴇᴅs ʙᴜᴛᴛᴏɴs ғʀᴏᴍ ʙᴜᴛᴛᴏɴ ᴍᴇɴᴜ ʜᴇʀᴇ\n"
+        "<code>{buttons:top}</code> / <code>{buttons:bottom}</code></blockquote>\n"
+        "‣ <b>ᴘᴏᴘᴜᴘ ᴀʟᴇʀᴛ :</b>\n"
+        "<blockquote><code>[Alert](popup:Your alert message here)</code></blockquote>\n\n"
+        "<blockquote>≡ sᴇɴᴅ ʏᴏᴜʀ ᴛᴇxᴛ ɴᴏᴡ ᴏʀ ᴄʟɪᴄᴋ ʙᴀᴄᴋ ᴛᴏ ᴄᴀɴᴄᴇʟ.</blockquote>"
     )
     markup = InlineKeyboardMarkup([
         [InlineKeyboardButton("ʙᴀᴄᴋ", callback_data=f"mp_text_menu:{post_id}", style=ButtonStyle.PRIMARY)]
@@ -1884,8 +1894,9 @@ BUTTON_LAYOUT_PROMPT = (
     "<blockquote><code>Button text - t.me/LinkExample</code></blockquote>\n"
     "‣ <b>sᴀᴍᴇ-ʀᴏᴡ ʙᴜᴛᴛᴏɴs (ᴜsᴇ &&) :</b>\n"
     "<blockquote><code>Btn1 - t.me/Link && Btn2 - t.me/Link</code></blockquote>\n"
-    "‣ <b>ɴᴇᴡ ʀᴏᴡ — ᴏɴᴇ ʟɪɴᴇ ᴘᴇʀ ʀᴏᴡ :</b>\n"
-    "<blockquote><code>Btn1 - t.me/Link\nBtn2 - t.me/Link</code></blockquote>\n"
+    "‣ <b>ᴘᴏsɪᴛɪᴏɴ ᴛᴀɢs :</b>\n"
+    "<blockquote><code>(TOP)</code>, <code>(BOTTOM)</code>, <code>(MIDDLE)</code> — ᴘᴏsɪᴛɪᴏɴ ɪɴ ᴍᴇssᴀɢᴇ\n"
+    "<code>(LEFT)</code>, <code>(CENTER)</code>, <code>(RIGHT)</code> — ʜᴏʀɪᴢᴏɴᴛᴀʟ ᴀʟɪɢɴᴍᴇɴᴛ</blockquote>\n"
     "‣ <b>ᴘᴏᴘᴜᴘ ᴀʟᴇʀᴛ ʙᴜᴛᴛᴏɴ :</b>\n"
     "<blockquote><code>Button text - popup: Text of the popup</code></blockquote>"
 )
