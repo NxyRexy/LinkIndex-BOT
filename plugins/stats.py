@@ -335,6 +335,8 @@ def _detect_capabilities() -> StatsCapabilities:
     if has_psutil:
         with suppress(Exception):
             has_fds = hasattr(psutil.Process(), "num_fds")
+    if not has_fds:
+        has_fds = Path("/proc/self/fd").exists()
     return StatsCapabilities(
         psutil=has_psutil,
         cgroup_v1=has_cgroup_v1,
@@ -345,14 +347,40 @@ def _detect_capabilities() -> StatsCapabilities:
     )
 
 
-def _meminfo_total_bytes() -> Optional[int]:
+def _read_meminfo() -> dict[str, int]:
+    """Reads /proc/meminfo and returns total, used, available in bytes."""
+    data: dict[str, int] = {}
     try:
-        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
-            if line.startswith("MemTotal:"):
-                return int(line.split()[1]) * 1024
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                parts = line.split(":")
+                if len(parts) == 2:
+                    k = parts[0].strip()
+                    v = parts[1].strip().split()
+                    if v and v[0].isdigit():
+                        data[k] = int(v[0]) * 1024
     except Exception:
-        return None
-    return None
+        pass
+    total = data.get("MemTotal", 0)
+    avail = data.get("MemAvailable")
+    if avail is None and total > 0:
+        free = data.get("MemFree", 0)
+        buffers = data.get("Buffers", 0)
+        cached = data.get("Cached", 0)
+        avail = free + buffers + cached
+    avail = avail or 0
+    used = max(0, total - avail) if total > 0 else 0
+    return {
+        "total": total,
+        "used": used,
+        "available": avail,
+        "percent": safe_percent(used, total) if total > 0 else 0.0,
+    }
+
+
+def _meminfo_total_bytes() -> Optional[int]:
+    mem = _read_meminfo()
+    return mem["total"] if mem["total"] > 0 else None
 
 
 def _proc_uptime_seconds() -> Optional[float]:
@@ -360,6 +388,109 @@ def _proc_uptime_seconds() -> Optional[float]:
         raw = _read_text("/proc/uptime")
         if raw:
             return float(raw.split()[0])
+    except Exception:
+        return None
+    return None
+
+
+def _read_proc_memory() -> tuple[int, int]:
+    """Reads process memory (rss, vms) in bytes via /proc/self/status or resource."""
+    rss = 0
+    vms = 0
+    try:
+        with open("/proc/self/status", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        rss = int(parts[1]) * 1024
+                elif line.startswith("VmSize:"):
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        vms = int(parts[1]) * 1024
+    except Exception:
+        pass
+
+    if rss == 0:
+        with suppress(Exception):
+            import resource
+            ru = resource.getrusage(resource.RUSAGE_SELF)
+            mult = 1024 if platform.system() != "Darwin" else 1
+            rss = int(ru.ru_maxrss * mult)
+            if vms == 0:
+                vms = rss
+    return rss, vms
+
+
+def _read_process_threads() -> int:
+    try:
+        tasks = os.listdir("/proc/self/task")
+        if tasks:
+            return len(tasks)
+    except Exception:
+        pass
+    try:
+        import threading
+        return threading.active_count()
+    except Exception:
+        return 1
+
+
+def _read_process_fds() -> Optional[int]:
+    try:
+        return len(os.listdir("/proc/self/fd"))
+    except Exception:
+        return None
+
+
+def _read_proc_net_dev() -> tuple[int, int]:
+    """Reads total network rx_bytes and tx_bytes from /proc/net/dev or /sys/class/net."""
+    rx = 0
+    tx = 0
+    try:
+        with open("/proc/net/dev", "r", encoding="utf-8") as f:
+            for line in f:
+                if ":" not in line:
+                    continue
+                iface, data = line.split(":", 1)
+                if iface.strip() == "lo":
+                    continue
+                parts = data.split()
+                if len(parts) >= 9:
+                    rx += int(parts[0])
+                    tx += int(parts[8])
+    except Exception:
+        pass
+
+    if rx == 0 and tx == 0:
+        try:
+            net_path = Path("/sys/class/net")
+            if net_path.exists():
+                for iface_dir in net_path.iterdir():
+                    if iface_dir.name == "lo":
+                        continue
+                    rx_file = iface_dir / "statistics" / "rx_bytes"
+                    tx_file = iface_dir / "statistics" / "tx_bytes"
+                    if rx_file.exists():
+                        rx += int(rx_file.read_text(encoding="utf-8").strip() or 0)
+                    if tx_file.exists():
+                        tx += int(tx_file.read_text(encoding="utf-8").strip() or 0)
+        except Exception:
+            pass
+    return rx, tx
+
+
+def _read_proc_stat_cpu() -> Optional[tuple[int, int]]:
+    """Returns (total_ticks, idle_ticks) from /proc/stat."""
+    try:
+        with open("/proc/stat", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("cpu "):
+                    parts = line.split()[1:]
+                    ticks = [int(p) for p in parts]
+                    total = sum(ticks)
+                    idle = ticks[3] + (ticks[4] if len(ticks) > 4 else 0)
+                    return total, idle
     except Exception:
         return None
     return None
@@ -375,7 +506,28 @@ class SystemCollector:
     def __init__(self, capabilities: StatsCapabilities):
         self.caps = capabilities
         self._process = psutil.Process(os.getpid()) if psutil else None
+
+        # Baseline network state
         self._net_state = NetworkState(mono_time=time.monotonic())
+        initial_rx, initial_tx = self._get_current_net_io()
+        self._net_state.bytes_recv = initial_rx
+        self._net_state.bytes_sent = initial_tx
+
+        # Baseline process CPU measurement
+        self._proc_mono_time = time.monotonic()
+        self._proc_cpu_time = time.process_time()
+        self._last_proc_cpu = 0.0
+
+        # Baseline host CPU (/proc/stat)
+        self._host_stat_mono = time.monotonic()
+        stat_sample = _read_proc_stat_cpu()
+        if stat_sample:
+            self._host_stat_total, self._host_stat_idle = stat_sample
+        else:
+            self._host_stat_total = 0
+            self._host_stat_idle = 0
+        self._last_host_cpu = 0.0
+
         self._cgroup_cpu_state = CgroupCpuState(mono_time=time.monotonic())
         self._env_info = _detect_environment()
 
@@ -386,9 +538,14 @@ class SystemCollector:
         if psutil:
             with suppress(Exception):
                 psutil.cpu_percent(interval=None)
+
+    def _get_current_net_io(self) -> tuple[int, int]:
+        if psutil:
+            with suppress(Exception):
                 net = psutil.net_io_counters()
-                self._net_state.bytes_sent = net.bytes_sent
-                self._net_state.bytes_recv = net.bytes_recv
+                if net and (net.bytes_recv > 0 or net.bytes_sent > 0):
+                    return net.bytes_recv, net.bytes_sent
+        return _read_proc_net_dev()
 
     def _collect_cgroup(self) -> dict[str, Any]:
         mem_current: Optional[int] = None
@@ -428,30 +585,35 @@ class SystemCollector:
             if quota and period and quota > 0 and period > 0:
                 cpu_limit = float(quota) / float(period)
 
-        # Cgroup CPU Usage from cpu.stat delta
+        # Cgroup CPU Usage from cpu.stat (v2) or cpuacct.usage (v1) delta
         now_mono = time.monotonic()
         cpu_stat_text = _read_text("/sys/fs/cgroup/cpu.stat")
+        usage_usec: Optional[int] = None
         if cpu_stat_text:
-            usage_usec: Optional[int] = None
             for line in cpu_stat_text.splitlines():
                 if line.startswith("usage_usec"):
                     with suppress(ValueError):
                         usage_usec = int(line.split()[1])
                     break
-            if usage_usec is not None:
-                dt = now_mono - self._cgroup_cpu_state.mono_time
-                if dt >= 0.5 and self._cgroup_cpu_state.usage_usec > 0:
-                    delta_usec = usage_usec - self._cgroup_cpu_state.usage_usec
-                    if delta_usec >= 0:
-                        wall_delta_usec = dt * 1_000_000.0
-                        effective_cores = cpu_limit if cpu_limit else (os.cpu_count() or 1.0)
-                        cpu_usage_pct = safe_ratio(delta_usec, wall_delta_usec * effective_cores) * 100.0
-                        self._cgroup_cpu_state.usage_percent = cpu_usage_pct
-                    self._cgroup_cpu_state.mono_time = now_mono
-                    self._cgroup_cpu_state.usage_usec = usage_usec
-                elif self._cgroup_cpu_state.usage_usec == 0:
-                    self._cgroup_cpu_state.mono_time = now_mono
-                    self._cgroup_cpu_state.usage_usec = usage_usec
+        if usage_usec is None:
+            usage_ns = _read_int("/sys/fs/cgroup/cpuacct/cpuacct.usage")
+            if usage_ns is not None:
+                usage_usec = usage_ns // 1000
+
+        if usage_usec is not None:
+            dt = now_mono - self._cgroup_cpu_state.mono_time
+            if dt >= 0.5 and self._cgroup_cpu_state.usage_usec > 0:
+                delta_usec = usage_usec - self._cgroup_cpu_state.usage_usec
+                if delta_usec >= 0:
+                    wall_delta_usec = dt * 1_000_000.0
+                    effective_cores = cpu_limit if cpu_limit else (os.cpu_count() or 1.0)
+                    cpu_usage_pct = safe_ratio(delta_usec, wall_delta_usec * effective_cores) * 100.0
+                    self._cgroup_cpu_state.usage_percent = cpu_usage_pct
+                self._cgroup_cpu_state.mono_time = now_mono
+                self._cgroup_cpu_state.usage_usec = usage_usec
+            elif self._cgroup_cpu_state.usage_usec == 0:
+                self._cgroup_cpu_state.mono_time = now_mono
+                self._cgroup_cpu_state.usage_usec = usage_usec
 
         return {
             "cgroup_memory_current": mem_current,
@@ -462,36 +624,38 @@ class SystemCollector:
         }
 
     def _collect_network(self) -> dict[str, Any]:
-        cur_rx = self._net_state.bytes_recv
-        cur_tx = self._net_state.bytes_sent
+        cur_rx, cur_tx = self._get_current_net_io()
+        now_mono = time.monotonic()
+        dt = now_mono - self._net_state.mono_time
+
         rx_rate = self._net_state.rx_rate
         tx_rate = self._net_state.tx_rate
-        now_mono = time.monotonic()
 
-        if psutil:
-            with suppress(Exception):
-                net = psutil.net_io_counters()
-                cur_rx = net.bytes_recv
-                cur_tx = net.bytes_sent
-                dt = now_mono - self._net_state.mono_time
-                if dt >= 0.5:
-                    if cur_rx >= self._net_state.bytes_recv:
-                        rx_rate = (cur_rx - self._net_state.bytes_recv) / dt
-                    else:
-                        rx_rate = 0.0  # Counter reset guard
-                    if cur_tx >= self._net_state.bytes_sent:
-                        tx_rate = (cur_tx - self._net_state.bytes_sent) / dt
-                    else:
-                        tx_rate = 0.0  # Counter reset guard
-                    self._net_state.mono_time = now_mono
-                    self._net_state.bytes_recv = cur_rx
-                    self._net_state.bytes_sent = cur_tx
-                    self._net_state.rx_rate = rx_rate
-                    self._net_state.tx_rate = tx_rate
+        if dt >= 0.5:
+            if self._net_state.bytes_recv > 0 and cur_rx >= self._net_state.bytes_recv:
+                rx_rate = (cur_rx - self._net_state.bytes_recv) / dt
+            elif self._net_state.bytes_recv == 0 and cur_rx > 0:
+                rx_rate = 0.0
+
+            if self._net_state.bytes_sent > 0 and cur_tx >= self._net_state.bytes_sent:
+                tx_rate = (cur_tx - self._net_state.bytes_sent) / dt
+            elif self._net_state.bytes_sent == 0 and cur_tx > 0:
+                tx_rate = 0.0
+
+            self._net_state.mono_time = now_mono
+            self._net_state.bytes_recv = cur_rx
+            self._net_state.bytes_sent = cur_tx
+            self._net_state.rx_rate = rx_rate
+            self._net_state.tx_rate = tx_rate
+        else:
+            if self._net_state.bytes_recv == 0 and cur_rx > 0:
+                self._net_state.bytes_recv = cur_rx
+            if self._net_state.bytes_sent == 0 and cur_tx > 0:
+                self._net_state.bytes_sent = cur_tx
 
         return {
-            "network_rx_bytes": cur_rx,
-            "network_tx_bytes": cur_tx,
+            "network_rx_bytes": cur_rx if cur_rx > 0 else self._net_state.bytes_recv,
+            "network_tx_bytes": cur_tx if cur_tx > 0 else self._net_state.bytes_sent,
             "network_rx_rate": rx_rate,
             "network_tx_rate": tx_rate,
         }
@@ -553,6 +717,34 @@ class SystemCollector:
                 if hasattr(self._process, "num_fds"):
                     proc_fds = self._process.num_fds()
 
+        # Fallback process memory if psutil was unavailable or returned 0
+        if proc_rss <= 0:
+            fb_rss, fb_vms = _read_proc_memory()
+            if fb_rss > 0:
+                proc_rss = fb_rss
+                proc_vms = fb_vms
+
+        # Fallback process CPU via time.process_time() delta
+        now_proc_cpu = time.process_time()
+        dt_proc = now_proc_cpu - self._proc_cpu_time
+        dt_wall = now_mono - self._proc_mono_time
+        if dt_wall >= 0.5:
+            calc_cpu = safe_ratio(dt_proc, dt_wall) * 100.0
+            self._last_proc_cpu = calc_cpu
+            self._proc_cpu_time = now_proc_cpu
+            self._proc_mono_time = now_mono
+        elif dt_wall > 0.05 and self._last_proc_cpu == 0.0:
+            self._last_proc_cpu = safe_ratio(dt_proc, dt_wall) * 100.0
+
+        if proc_cpu <= 0.0 and self._last_proc_cpu > 0.0:
+            proc_cpu = self._last_proc_cpu
+
+        if proc_threads <= 1:
+            proc_threads = _read_process_threads()
+
+        if proc_fds is None:
+            proc_fds = _read_process_fds()
+
         # 2. Host metrics
         host_cpu = 0.0
         host_mem_total = 0
@@ -576,15 +768,58 @@ class SystemCollector:
                 host_mem_avail = vm.available
                 host_mem_percent = vm.percent
                 sys_uptime = max(now_wall - psutil.boot_time(), 0.0)
-        else:
-            total_mem = _meminfo_total_bytes() or 0
-            host_mem_total = total_mem
-            sys_uptime = _proc_uptime_seconds()
+
+        # Fallback host memory
+        if host_mem_total <= 0 or host_mem_used <= 0:
+            mem_dict = _read_meminfo()
+            if mem_dict["total"] > 0:
+                host_mem_total = mem_dict["total"]
+                host_mem_used = mem_dict["used"]
+                host_mem_avail = mem_dict["available"]
+                host_mem_percent = mem_dict["percent"]
+            if sys_uptime is None:
+                sys_uptime = _proc_uptime_seconds()
+
+        # Fallback host CPU from /proc/stat
+        if host_cpu <= 0.0:
+            stat_sample = _read_proc_stat_cpu()
+            if stat_sample:
+                cur_total, cur_idle = stat_sample
+                dt = now_mono - self._host_stat_mono
+                if dt >= 0.5 and self._host_stat_total > 0:
+                    d_total = cur_total - self._host_stat_total
+                    d_idle = cur_idle - self._host_stat_idle
+                    if d_total > 0:
+                        pct = (1.0 - (d_idle / d_total)) * 100.0
+                        host_cpu = max(0.0, min(100.0, pct))
+                        self._last_host_cpu = host_cpu
+                    self._host_stat_mono = now_mono
+                    self._host_stat_total = cur_total
+                    self._host_stat_idle = cur_idle
+                elif self._host_stat_total == 0:
+                    self._host_stat_mono = now_mono
+                    self._host_stat_total = cur_total
+                    self._host_stat_idle = cur_idle
+                else:
+                    host_cpu = self._last_host_cpu
 
         # 3. Subsystem metrics
         cgroup = self._collect_cgroup()
         disk = self._collect_disk()
         net = self._collect_network()
+
+        # Container CPU fallback for host_cpu if host is not measurable or 0
+        if host_cpu <= 0.0 and cgroup.get("cgroup_cpu_usage_percent"):
+            host_cpu = cgroup["cgroup_cpu_usage_percent"]
+        if host_cpu <= 0.0 and host_load_1m and host_load_1m > 0:
+            cores = os.cpu_count() or 1
+            host_cpu = min(100.0, (host_load_1m / cores) * 100.0)
+
+        # Safety net: if proc_rss is still 0, fall back to cgroup_memory_current
+        if proc_rss <= 0 and cgroup.get("cgroup_memory_current"):
+            proc_rss = cgroup["cgroup_memory_current"]
+            if proc_vms <= 0:
+                proc_vms = proc_rss
 
         # Process uptime from monotonic process start
         process_uptime = max(now_mono - PROCESS_STARTED_MONO, 0.0)
@@ -970,12 +1205,16 @@ class StatsRenderer:
         # CPU Status
         cpu_cores = os.cpu_count() or 1
         cpu_usage = snapshot.host_cpu_percent
+        if cpu_usage <= 0.0 and snapshot.cgroup_cpu_usage_percent:
+            cpu_usage = snapshot.cgroup_cpu_usage_percent
 
         # Bot Process
         proc_cpu_sys = snapshot.process_cpu_percent
         cores_used = proc_cpu_sys / 100.0
-        proc_rss = humanbytes(snapshot.process_memory_rss)
-        proc_vms = humanbytes(snapshot.process_memory_vms)
+        proc_rss_val = snapshot.process_memory_rss or snapshot.cgroup_memory_current or 0
+        proc_rss = humanbytes(proc_rss_val)
+        proc_vms_val = snapshot.process_memory_vms or proc_rss_val
+        proc_vms = humanbytes(proc_vms_val)
 
         # Network
         upload_speed = snapshot.network_tx_rate / 1024.0
