@@ -2227,30 +2227,52 @@ async def handle_state_input(client: Bot, message: Message, state: dict):
         pic_val = None
         bot_id = str(client.me.id) if (client and client.me) else None
 
+        raw_text = (message.text or message.caption or "").strip()
+
+        media_obj = None
         if message.photo:
-            pic_val = message.photo.file_id
+            media_obj = message.photo
+        elif message.document and message.document.mime_type and message.document.mime_type.startswith("image/"):
+            media_obj = message.document
+
+        if media_obj:
+            pic_val = media_obj.file_id
             # Download media into memory to persist raw bytes across ANY bot token changes
             try:
-                media_bytes = await client.download_media(message.photo, in_memory=True)
-                if media_bytes and hasattr(media_bytes, "getvalue"):
-                    raw_data = media_bytes.getvalue()
+                media_bytes = await client.download_media(media_obj, in_memory=True)
+                raw_data = None
+                if media_bytes:
+                    if hasattr(media_bytes, "getvalue"):
+                        raw_data = media_bytes.getvalue()
+                    elif hasattr(media_bytes, "getbuffer"):
+                        raw_data = bytes(media_bytes.getbuffer())
+                    elif isinstance(media_bytes, (bytes, bytearray)):
+                        raw_data = bytes(media_bytes)
+
+                if raw_data:
                     await save_post_media(post_id, raw_data)
+                    logger.info(f"[managepost] Persisted {len(raw_data)} bytes media for post {post_id}")
             except Exception as e:
                 logger.error(f"[managepost] download_media for post {post_id} failed: {e}")
-        elif message.text and (message.text.startswith("http://") or message.text.startswith("https://")):
-            pic_val = message.text.strip()
-            # If changing to URL, delete any old binary media
+        elif raw_text and (raw_text.startswith("http://") or raw_text.startswith("https://")):
+            pic_val = raw_text
+            # If changing to URL, delete any old binary media to conserve DB space
             await delete_post_media(post_id)
+
+        try:
+            await message.delete()
+        except Exception:
+            pass
 
         if not pic_val:
             return
 
         user_states.pop(uid, None)
         updates = {"pic": pic_val}
-        if bot_id and message.photo:
+        if bot_id and media_obj:
             updates["bot_file_ids"] = {bot_id: pic_val}
             post["bot_file_ids"] = {bot_id: pic_val}
-        elif not message.photo:
+        elif not media_obj:
             updates["bot_file_ids"] = {}
             post["bot_file_ids"] = {}
 
