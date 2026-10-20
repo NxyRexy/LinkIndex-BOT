@@ -187,7 +187,7 @@ def parse_buttons(raw_text: Optional[str], post_id: str = "") -> Tuple[Optional[
 
     for line in raw_text.strip().splitlines():
         line = line.strip()
-        if not line or re.fullmatch(r"\((left|center|right)\)", line, re.IGNORECASE):
+        if not line or re.fullmatch(r"\((left|center|right|top|bottom|middle|inline|normal)\)", line, re.IGNORECASE):
             continue
         row: List[InlineKeyboardButton] = []
         # Support && as primary same-row separator, and | as fallback
@@ -207,8 +207,8 @@ def parse_buttons(raw_text: Optional[str], post_id: str = "") -> Tuple[Optional[
             if not btn_text or not target:
                 continue
 
-            # Strip alignment tags if present
-            btn_text = re.sub(r"\s*\((left|center|right)\)\s*", "", btn_text, flags=re.IGNORECASE).strip()
+            # Strip alignment and position tags if present
+            btn_text = re.sub(r"\s*\((left|center|right|top|bottom|middle|inline|normal)\)\s*", "", btn_text, flags=re.IGNORECASE).strip()
 
             # Detect color tag: (RED), (GREEN), (BLUE)
             btn_style = None
@@ -271,7 +271,7 @@ def parse_buttons(raw_text: Optional[str], post_id: str = "") -> Tuple[Optional[
     return markup, alerts
 
 
-def parse_rich_buttons(raw_text: Optional[str], post_id: str = "") -> Tuple[List[InputRichBlockButtons], List[str]]:
+def parse_rich_buttons(raw_text: Optional[str], post_id: str = "") -> Tuple[List[InputRichBlockButtons], List[str], str]:
     """
     Parses button syntax into Bot API 10.3 InputRichBlockButtons (in-message buttons).
     Supports:
@@ -279,18 +279,28 @@ def parse_rich_buttons(raw_text: Optional[str], post_id: str = "") -> Tuple[List
     ‣ Color tags: (RED), (GREEN), (BLUE)
     ‣ Disabled tag: (DISABLED)
     ‣ Custom alignment: (LEFT), (CENTER), (RIGHT) (default: center)
+    ‣ Vertical position: (TOP), (BOTTOM), (MIDDLE), (INLINE)/(NORMAL)
     """
     if not raw_text or not raw_text.strip():
-        return [], []
+        return [], [], "none"
 
     blocks: List[InputRichBlockButtons] = []
     alerts: List[str] = []
     current_align = "center"
+    position = "none"
 
     for line in raw_text.strip().splitlines():
         line = line.strip()
         if not line:
             continue
+
+        pos_match = re.search(r"\((top|bottom|middle|inline|normal)\)", line, re.IGNORECASE)
+        if pos_match:
+            p_val = pos_match.group(1).lower()
+            position = "inline" if p_val in ("inline", "normal") else p_val
+            line = (line[:pos_match.start()] + " " + line[pos_match.end():]).strip()
+            if not line:
+                continue
 
         pure_align_match = re.fullmatch(r"\((left|center|right)\)", line, re.IGNORECASE)
         if pure_align_match:
@@ -371,7 +381,7 @@ def parse_rich_buttons(raw_text: Optional[str], post_id: str = "") -> Tuple[List
         if row_buttons:
             blocks.append(InputRichBlockButtons(buttons=row_buttons, align=align))
 
-    return blocks, alerts
+    return blocks, alerts, position
 
 
 BUTTON_MD_RE = re.compile(r"\[(?P<text>[^\]]+)\]\((?P<target>[^)]+)\)")
@@ -552,11 +562,11 @@ def build_rich_message(
     """
     Constructs a Bot API 10.3 InputRichMessage.
     1. Parses markdown buttons directly embedded in text ([Btn](url) or [Btn (RED)](url)).
-    2. Embeds external raw_buttons at {buttons} if placeholder is present, or at the end.
+    2. Embeds external raw_buttons at {buttons} placeholder, or by position tag (TOP/BOTTOM).
     3. Adds candidate photo block if provided.
     """
     parsed_blocks, _, _, _, has_md = parse_post_markdown_buttons(text, post_id)
-    btn_blocks, _ = parse_rich_buttons(raw_buttons, post_id)
+    btn_blocks, _, raw_pos = parse_rich_buttons(raw_buttons, post_id) if raw_buttons else ([], [], "none")
 
     blocks = []
     if candidate_photo:
@@ -565,23 +575,45 @@ def build_rich_message(
         except Exception:
             pass
 
-    if has_md:
+    has_placeholder = bool(re.search(r"\{(?:buttons?|btn)(?::(?:top|bottom|middle))?\}", text, re.IGNORECASE))
+
+    if has_placeholder and btn_blocks:
+        if re.search(r"\{(?:buttons?|btn):top\}", text, re.IGNORECASE):
+            blocks.extend(btn_blocks)
+            clean_p = re.sub(r"\{(?:buttons?|btn):top\}", "", text, flags=re.IGNORECASE).strip()
+            if clean_p:
+                sub_blocks, _, _, _, _ = parse_post_markdown_buttons(clean_p, post_id)
+                blocks.extend(sub_blocks)
+        elif re.search(r"\{(?:buttons?|btn):bottom\}", text, re.IGNORECASE):
+            clean_p = re.sub(r"\{(?:buttons?|btn):bottom\}", "", text, flags=re.IGNORECASE).strip()
+            if clean_p:
+                sub_blocks, _, _, _, _ = parse_post_markdown_buttons(clean_p, post_id)
+                blocks.extend(sub_blocks)
+            blocks.extend(btn_blocks)
+        else:
+            parts = re.split(r"\{(?:buttons?|btn)(?::middle)?\}", text, flags=re.IGNORECASE)
+            for i, part in enumerate(parts):
+                p_clean = part.strip()
+                if p_clean:
+                    sub_blocks, _, _, _, _ = parse_post_markdown_buttons(p_clean, post_id)
+                    blocks.extend(sub_blocks)
+                if i == 0 and btn_blocks:
+                    blocks.extend(btn_blocks)
+    elif has_md:
+        if raw_pos == "top" and btn_blocks:
+            blocks.extend(btn_blocks)
         for b in parsed_blocks:
             blocks.append(b)
-        if btn_blocks:
+        if raw_pos == "bottom" and btn_blocks:
             blocks.extend(btn_blocks)
-    elif re.search(r"\{(?:buttons?|btn)\}", text, re.IGNORECASE):
-        parts = re.split(r"\{(?:buttons?|btn)\}", text, flags=re.IGNORECASE)
-        for i, part in enumerate(parts):
-            p_clean = part.strip()
-            if p_clean:
-                blocks.append(InputRichBlockParagraph(text=p_clean))
-            if i == 0 and btn_blocks:
-                blocks.extend(btn_blocks)
     else:
+        if raw_pos == "top" and btn_blocks:
+            blocks.extend(btn_blocks)
         if text.strip():
             blocks.append(InputRichBlockParagraph(text=text.strip()))
-        if btn_blocks:
+        if raw_pos in ("bottom", "middle") and btn_blocks:
+            blocks.extend(btn_blocks)
+        elif btn_blocks and raw_pos != "inline":
             blocks.extend(btn_blocks)
 
     return InputRichMessage(blocks=blocks) if blocks else None
@@ -1417,18 +1449,31 @@ async def send_post_photo_safely(
 
     text_content = caption or post.get("text") or ""
     raw_buttons = post.get("buttons") or ""
-    has_button_placeholder = bool(re.search(r"\{(?:buttons?|btn)\}", text_content, re.IGNORECASE))
+    has_button_placeholder = bool(re.search(r"\{(?:buttons?|btn)(?::(?:top|bottom|middle))?\}", text_content, re.IGNORECASE))
 
     _, clean_md_text, fallback_md_rows, _, has_md_buttons = parse_post_markdown_buttons(text_content, post_id or "")
+    _, _, raw_btn_pos = parse_rich_buttons(raw_buttons, post_id or "") if raw_buttons else ([], [], "none")
+
+    # Determine if raw_buttons should be embedded in rich message body vs kept as reply_markup
+    should_embed_raw = (has_button_placeholder or raw_btn_pos in ("top", "bottom", "middle")) and raw_btn_pos != "inline"
+
+    # If raw_buttons is not embedded in the body, it serves as the normal reply_markup below the message
+    active_reply_markup = None if should_embed_raw else reply_markup
 
     # Bot API 10.3 in-message buttons support (send_rich_message)
-    if has_md_buttons or (has_button_placeholder and raw_buttons):
+    if has_md_buttons or should_embed_raw:
         try:
-            rich_msg = build_rich_message(text_content, raw_buttons, post_id or "", candidate_photo=candidate)
+            rich_msg = build_rich_message(
+                text=text_content,
+                raw_buttons=raw_buttons if should_embed_raw else None,
+                post_id=post_id or "",
+                candidate_photo=candidate
+            )
             if rich_msg:
                 sent_rich = await client.send_rich_message(
                     chat_id=chat_id,
                     rich_message=rich_msg,
+                    reply_markup=active_reply_markup,
                     reply_parameters=ReplyParameters(message_id=reply_to_message_id) if reply_to_message_id else None
                 )
                 if sent_rich:
@@ -1439,7 +1484,7 @@ async def send_post_photo_safely(
     # Clean text and button definitions for standard delivery fallbacks
     clean_text = clean_md_text if has_md_buttons else text_content
     if has_button_placeholder:
-        clean_text = re.sub(r"\{(?:buttons?|btn)\}", "", clean_text, flags=re.IGNORECASE).strip()
+        clean_text = re.sub(r"\{(?:buttons?|btn)(?::(?:top|bottom|middle))?\}", "", clean_text, flags=re.IGNORECASE).strip()
 
     # Combine fallback markdown buttons with provided reply_markup
     final_reply_markup = reply_markup
@@ -2274,26 +2319,25 @@ async def handle_dm_messages(client: Bot, message: Message):
     text = post.get("text")
     buttons_markup, _ = parse_buttons(post.get("buttons"), post["_id"])
 
-    has_media = bool(pic or await get_post_media(post["_id"]))
-    if has_media:
-        try:
-            sent = await send_post_photo_safely(
-                client=client,
-                chat_id=message.chat.id,
-                post=post,
-                caption=text or "",
-                reply_markup=buttons_markup,
-                reply_to_message_id=message.id,
-                parse_mode=ParseMode.HTML
-            )
-            if sent:
-                return
-        except Exception as e:
-            logger.warning(f"[managepost] DM auto-reply delivery error: {e}")
+    try:
+        sent = await send_post_photo_safely(
+            client=client,
+            chat_id=message.chat.id,
+            post=post,
+            caption=text or "",
+            reply_markup=buttons_markup,
+            reply_to_message_id=message.id,
+            parse_mode=ParseMode.HTML
+        )
+        if sent:
+            return
+    except Exception as e:
+        logger.warning(f"[managepost] DM auto-reply delivery error: {e}")
 
     if text:
+        clean_fb = re.sub(r"\[(?P<text>[^\]]+)\]\((?P<target>[^)]+)\)", "", text).strip()
         await message.reply(
-            text=text,
+            text=clean_fb or text,
             reply_markup=buttons_markup,
             parse_mode=ParseMode.HTML,
             link_preview_options=NO_PREVIEW
@@ -2323,26 +2367,25 @@ async def handle_group_messages(client: Bot, message: Message):
     text = post.get("text")
     buttons_markup, _ = parse_buttons(post.get("buttons"), post["_id"])
 
-    has_media = bool(pic or await get_post_media(post["_id"]))
-    if has_media:
-        try:
-            sent = await send_post_photo_safely(
-                client=client,
-                chat_id=message.chat.id,
-                post=post,
-                caption=text or "",
-                reply_markup=buttons_markup,
-                reply_to_message_id=message.id,
-                parse_mode=ParseMode.HTML
-            )
-            if sent:
-                return
-        except Exception as e:
-            logger.warning(f"[managepost] group auto-reply delivery error: {e}")
+    try:
+        sent = await send_post_photo_safely(
+            client=client,
+            chat_id=message.chat.id,
+            post=post,
+            caption=text or "",
+            reply_markup=buttons_markup,
+            reply_to_message_id=message.id,
+            parse_mode=ParseMode.HTML
+        )
+        if sent:
+            return
+    except Exception as e:
+        logger.warning(f"[managepost] group auto-reply delivery error: {e}")
 
     if text:
+        clean_fb = re.sub(r"\[(?P<text>[^\]]+)\]\((?P<target>[^)]+)\)", "", text).strip()
         await message.reply(
-            text=text,
+            text=clean_fb or text,
             reply_markup=buttons_markup,
             parse_mode=ParseMode.HTML,
             link_preview_options=NO_PREVIEW
