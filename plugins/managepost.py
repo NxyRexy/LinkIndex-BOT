@@ -374,6 +374,175 @@ def parse_rich_buttons(raw_text: Optional[str], post_id: str = "") -> Tuple[List
     return blocks, alerts
 
 
+BUTTON_MD_RE = re.compile(r"\[(?P<text>[^\]]+)\]\((?P<target>[^)]+)\)")
+BUTTON_HTML_RE = re.compile(r"""<a\s+href=["'](?P<target>[^"']+)["']>(?P<text>[^<]+)</a>""", re.IGNORECASE)
+
+
+def parse_line_buttons(line: str, post_id: str = "", current_align: str = "center") -> Tuple[Optional[List[RichMessageButton]], Optional[List[InlineKeyboardButton]], List[str], str]:
+    """
+    Parses a single line that contains markdown [Button](url) or HTML <a href="url">Button</a> tags.
+    Returns (rich_buttons, inline_buttons, alerts, align).
+    """
+    raw_line = line.strip()
+    if not raw_line:
+        return None, None, [], current_align
+
+    pure_align_match = re.fullmatch(r"\((left|center|right)\)", raw_line, re.IGNORECASE)
+    if pure_align_match:
+        return None, None, [], pure_align_match.group(1).lower()
+
+    align = current_align
+    align_match = re.search(r"\s*\((left|center|right)\)\s*", raw_line, re.IGNORECASE)
+    if align_match:
+        align = align_match.group(1).lower()
+        raw_line = (raw_line[:align_match.start()] + " " + raw_line[align_match.end():]).strip()
+
+    btn_entries = []
+    for m in BUTTON_MD_RE.finditer(raw_line):
+        btn_entries.append((m.start(), m.end(), m.group("text"), m.group("target"), "md"))
+    for m in BUTTON_HTML_RE.finditer(raw_line):
+        btn_entries.append((m.start(), m.end(), m.group("text"), m.group("target"), "html"))
+
+    if not btn_entries:
+        return None, None, [], current_align
+
+    btn_entries.sort(key=lambda x: x[0])
+
+    cleaned = BUTTON_MD_RE.sub("", raw_line)
+    cleaned = BUTTON_HTML_RE.sub("", cleaned)
+    cleaned = re.sub(r"(\s|&&|\|)+", "", cleaned).strip()
+
+    has_explicit_button_marker = any(
+        target.lower().startswith("popup:") or 
+        re.search(r"\((?:red|green|blue|disabled)\)", text, re.IGNORECASE) or
+        re.match(r"^(?:red|green|blue):", target, re.IGNORECASE)
+        for _, _, text, target, _ in btn_entries
+    )
+
+    if cleaned and not has_explicit_button_marker:
+        return None, None, [], current_align
+
+    rich_row: List[RichMessageButton] = []
+    inline_row: List[InlineKeyboardButton] = []
+    alerts: List[str] = []
+
+    for _, _, b_text, b_target, _ in btn_entries:
+        b_text = b_text.strip()
+        b_target = b_target.strip()
+        if not b_text or not b_target:
+            continue
+
+        btn_style = ButtonStyle.DEFAULT
+        inline_btn_style = None
+
+        c_match = re.search(r"\s*\((red|green|blue)\)\s*", b_text, re.IGNORECASE)
+        if c_match:
+            c = c_match.group(1).upper()
+            if c == "RED":
+                btn_style = ButtonStyle.DANGER
+                inline_btn_style = ButtonStyle.DANGER
+            elif c == "GREEN":
+                btn_style = ButtonStyle.SUCCESS
+                inline_btn_style = ButtonStyle.SUCCESS
+            elif c == "BLUE":
+                btn_style = ButtonStyle.PRIMARY
+                inline_btn_style = ButtonStyle.PRIMARY
+            b_text = (b_text[:c_match.start()] + " " + b_text[c_match.end():]).strip()
+        else:
+            c_prefix = re.match(r"^(red|green|blue):", b_target, re.IGNORECASE)
+            if c_prefix:
+                c = c_prefix.group(1).upper()
+                if c == "RED":
+                    btn_style = ButtonStyle.DANGER
+                    inline_btn_style = ButtonStyle.DANGER
+                elif c == "GREEN":
+                    btn_style = ButtonStyle.SUCCESS
+                    inline_btn_style = ButtonStyle.SUCCESS
+                elif c == "BLUE":
+                    btn_style = ButtonStyle.PRIMARY
+                    inline_btn_style = ButtonStyle.PRIMARY
+                b_target = b_target[c_prefix.end():].strip()
+
+        is_disabled = bool(re.search(r"\s*\(disabled\)\s*", b_text, re.IGNORECASE))
+        if is_disabled:
+            b_text = re.sub(r"\s*\(disabled\)\s*", "", b_text, flags=re.IGNORECASE).strip()
+
+        b_text = to_small_caps(b_text)
+
+        if b_target.lower().startswith("popup:"):
+            alert_text = b_target[6:].strip()
+            idx = len(alerts)
+            alerts.append(alert_text)
+            r_kw: dict[str, Any] = {"text": b_text, "style": btn_style, "callback_data": f"mp_pop:{post_id}:{idx}"}
+            i_kw: dict[str, Any] = {"text": b_text, "callback_data": f"mp_pop:{post_id}:{idx}"}
+            if inline_btn_style:
+                i_kw["style"] = inline_btn_style
+            if is_disabled:
+                r_kw["disabled"] = DisabledButton()
+                i_kw["disabled"] = DisabledButton()
+            rich_row.append(RichMessageButton(**r_kw))
+            inline_row.append(InlineKeyboardButton(**i_kw))
+        else:
+            url = b_target
+            if not (url.startswith("http://") or url.startswith("https://") or url.startswith("tg://")):
+                url = f"https://{url}"
+            r_kw = {"text": b_text, "style": btn_style, "url": url}
+            i_kw = {"text": b_text, "url": url}
+            if inline_btn_style:
+                i_kw["style"] = inline_btn_style
+            if is_disabled:
+                r_kw["disabled"] = DisabledButton()
+                i_kw["disabled"] = DisabledButton()
+            rich_row.append(RichMessageButton(**r_kw))
+            inline_row.append(InlineKeyboardButton(**i_kw))
+
+    if rich_row:
+        return rich_row, inline_row, alerts, align
+    return None, None, [], current_align
+
+
+def parse_post_markdown_buttons(text: str, post_id: str = "") -> Tuple[List[Any], str, List[List[InlineKeyboardButton]], List[str], bool]:
+    """
+    Parses text that contains markdown button definitions ([Button](url), [Button (RED)](url), etc.).
+    Extracts button rows directly into Bot API 10.3 InputRichBlockButtons at the exact positions in the text,
+    and produces clean paragraph text and inline keyboard fallback rows.
+    """
+    if not text:
+        return [], "", [], [], False
+
+    lines = text.splitlines()
+    blocks = []
+    current_para_lines = []
+    fallback_inline_rows = []
+    all_alerts = []
+    current_align = "center"
+    has_markdown_buttons = False
+
+    def flush_para():
+        if current_para_lines:
+            p_text = "\n".join(current_para_lines).strip()
+            if p_text:
+                blocks.append(InputRichBlockParagraph(text=p_text))
+            current_para_lines.clear()
+
+    for line in lines:
+        r_row, i_row, line_alerts, new_align = parse_line_buttons(line, post_id, current_align)
+        current_align = new_align
+        if r_row:
+            has_markdown_buttons = True
+            flush_para()
+            blocks.append(InputRichBlockButtons(buttons=r_row, align=current_align))
+            fallback_inline_rows.append(i_row)
+            all_alerts.extend(line_alerts)
+        else:
+            if not re.fullmatch(r"\((left|center|right)\)", line.strip(), re.IGNORECASE):
+                current_para_lines.append(line)
+
+    flush_para()
+    clean_text = "\n\n".join([b.text for b in blocks if isinstance(b, InputRichBlockParagraph)])
+    return blocks, clean_text, fallback_inline_rows, all_alerts, has_markdown_buttons
+
+
 def build_rich_message(
     text: str,
     raw_buttons: Optional[str] = None,
@@ -382,20 +551,26 @@ def build_rich_message(
 ) -> Optional[InputRichMessage]:
     """
     Constructs a Bot API 10.3 InputRichMessage.
-    If {buttons}, {button}, or {btn} placeholder is present in text:
-    Embeds the button blocks right inside the message body at that exact location.
-    Otherwise appends the button blocks at the end of the text body.
+    1. Parses markdown buttons directly embedded in text ([Btn](url) or [Btn (RED)](url)).
+    2. Embeds external raw_buttons at {buttons} if placeholder is present, or at the end.
+    3. Adds candidate photo block if provided.
     """
+    parsed_blocks, _, _, _, has_md = parse_post_markdown_buttons(text, post_id)
     btn_blocks, _ = parse_rich_buttons(raw_buttons, post_id)
-    blocks = []
 
+    blocks = []
     if candidate_photo:
         try:
             blocks.append(InputRichBlockPhoto(photo=InputMediaPhoto(media=candidate_photo)))
         except Exception:
             pass
 
-    if re.search(r"\{(?:buttons?|btn)\}", text, re.IGNORECASE):
+    if has_md:
+        for b in parsed_blocks:
+            blocks.append(b)
+        if btn_blocks:
+            blocks.extend(btn_blocks)
+    elif re.search(r"\{(?:buttons?|btn)\}", text, re.IGNORECASE):
         parts = re.split(r"\{(?:buttons?|btn)\}", text, flags=re.IGNORECASE)
         for i, part in enumerate(parts):
             p_clean = part.strip()
@@ -1244,8 +1419,10 @@ async def send_post_photo_safely(
     raw_buttons = post.get("buttons") or ""
     has_button_placeholder = bool(re.search(r"\{(?:buttons?|btn)\}", text_content, re.IGNORECASE))
 
+    _, clean_md_text, fallback_md_rows, _, has_md_buttons = parse_post_markdown_buttons(text_content, post_id or "")
+
     # Bot API 10.3 in-message buttons support (send_rich_message)
-    if has_button_placeholder and raw_buttons:
+    if has_md_buttons or (has_button_placeholder and raw_buttons):
         try:
             rich_msg = build_rich_message(text_content, raw_buttons, post_id or "", candidate_photo=candidate)
             if rich_msg:
@@ -1259,8 +1436,19 @@ async def send_post_photo_safely(
         except Exception as r_exc:
             logger.debug(f"[managepost] send_rich_message fallback: {r_exc}")
 
-    # Clean {buttons} placeholder for standard delivery fallbacks
-    clean_text = re.sub(r"\{(?:buttons?|btn)\}", "", text_content, flags=re.IGNORECASE).strip() if has_button_placeholder else text_content
+    # Clean text and button definitions for standard delivery fallbacks
+    clean_text = clean_md_text if has_md_buttons else text_content
+    if has_button_placeholder:
+        clean_text = re.sub(r"\{(?:buttons?|btn)\}", "", clean_text, flags=re.IGNORECASE).strip()
+
+    # Combine fallback markdown buttons with provided reply_markup
+    final_reply_markup = reply_markup
+    if fallback_md_rows:
+        combined_rows = []
+        if reply_markup and hasattr(reply_markup, "inline_keyboard"):
+            combined_rows.extend(reply_markup.inline_keyboard)
+        combined_rows.extend(fallback_md_rows)
+        final_reply_markup = InlineKeyboardMarkup(combined_rows)
 
     async def _send_text_fallback():
         if not clean_text:
@@ -1268,7 +1456,7 @@ async def send_post_photo_safely(
         msg_kwargs = {
             "chat_id": chat_id,
             "text": clean_text,
-            "reply_markup": reply_markup,
+            "reply_markup": final_reply_markup,
             "parse_mode": parse_mode,
             "link_preview_options": NO_PREVIEW
         }
@@ -1283,7 +1471,7 @@ async def send_post_photo_safely(
         "chat_id": chat_id,
         "photo": candidate,
         "caption": clean_text,
-        "reply_markup": reply_markup,
+        "reply_markup": final_reply_markup,
         "parse_mode": parse_mode
     }
     if reply_to_message_id:
@@ -1575,6 +1763,8 @@ async def cb_mp_text_replace(client: Bot, callback_query: CallbackQuery):
         f"✦ <b>𝗦𝗘𝗧 𝗧𝗘𝗫𝗧 — [{post['name']}]</b>\n\n"
         "<blockquote>◍ sᴇɴᴅ ʏᴏᴜʀ ᴍᴇssᴀɢᴇ ᴅɪʀᴇᴄᴛʟʏ ɪɴ ᴅᴍ ᴡɪᴛʜɪɴ 2 ᴍɪɴᴜᴛᴇs.\n"
         "◍ ᴛᴇʟᴇɢʀᴀᴍ ǫᴜᴏᴛᴇs (ʙʟᴏᴄᴋǫᴜᴏᴛᴇ) ᴀɴᴅ ʙᴏʟᴅ ᴀʀᴇ ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ ᴄᴀᴘᴛᴜʀᴇᴅ.\n"
+        "◍ <b>ʙᴜᴛᴛᴏɴs ɪɴ ᴛᴇxᴛ:</b> <code>[Button Text](https://t.me/example)</code>\n"
+        "◍ <b>ᴄᴏʟᴏʀs:</b> <code>[Button (RED)](url)</code>, <code>[Button (GREEN)](url)</code>, <code>[Button (BLUE)](url)</code>\n"
         "◍ ʀᴇɢᴜʟᴀʀ ᴡᴏʀᴅs ᴡɪʟʟ ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ ʙᴇ ᴄᴏɴᴠᴇʀᴛᴇᴅ ᴛᴏ sᴍᴀʟʟ ᴄᴀᴘs.</blockquote>\n"
         "<blockquote>≡ sᴇɴᴅ ᴛʜᴇ ᴛᴇxᴛ ɴᴏᴡ ᴏʀ ᴄʟɪᴄᴋ ʙᴀᴄᴋ ᴛᴏ ᴄᴀɴᴄᴇʟ.</blockquote>"
     )
@@ -1622,6 +1812,11 @@ async def cb_mp_text_delete(client: Bot, callback_query: CallbackQuery):
 
 BUTTON_LAYOUT_PROMPT = (
     "<b>sᴇɴᴅ ʏᴏᴜʀ ʙᴜᴛᴛᴏɴ ʟᴀʏᴏᴜᴛ ᴡɪᴛʜɪɴ 2 ᴍɪɴᴜᴛᴇs.</b>\n\n"
+    "‣ <b>ᴍᴀʀᴋᴅᴏᴡɴ ʙᴜᴛᴛᴏɴs (ᴡʀɪᴛᴇ ᴅɪʀᴇᴄᴛʟʏ ɪɴ ᴍᴇssᴀɢᴇ ᴛᴇxᴛ) :</b>\n"
+    "<blockquote><code>[Button text](t.me/LinkExample)</code>\n"
+    "<code>[Button text (RED)](t.me/LinkExample)</code>\n"
+    "<code>[Button text (GREEN)](t.me/LinkExample)</code>\n"
+    "<code>[Button text (BLUE)](t.me/LinkExample)</code></blockquote>\n"
     "‣ <b>sɪɴɢʟᴇ ʙᴜᴛᴛᴏɴ :</b>\n"
     "<blockquote><code>Button text - t.me/LinkExample</code></blockquote>\n"
     "‣ <b>sᴀᴍᴇ-ʀᴏᴡ ʙᴜᴛᴛᴏɴs (ᴜsᴇ &&) :</b>\n"
@@ -1629,13 +1824,7 @@ BUTTON_LAYOUT_PROMPT = (
     "‣ <b>ɴᴇᴡ ʀᴏᴡ — ᴏɴᴇ ʟɪɴᴇ ᴘᴇʀ ʀᴏᴡ :</b>\n"
     "<blockquote><code>Btn1 - t.me/Link\nBtn2 - t.me/Link</code></blockquote>\n"
     "‣ <b>ᴘᴏᴘᴜᴘ ᴀʟᴇʀᴛ ʙᴜᴛᴛᴏɴ :</b>\n"
-    "<blockquote><code>Button text - popup: Text of the popup</code></blockquote>\n"
-    "‣ <b>ᴄᴏʟᴏʀ ʙᴜᴛᴛᴏɴs :</b>\n"
-    "<blockquote><code>Button text (RED) - t.me/LinkExample\n"
-    "Button text (GREEN) - t.me/LinkExample\n"
-    "Button text (BLUE) - t.me/LinkExample</code></blockquote>\n"
-    "‣ <b>ɪɴ-ᴍᴇssᴀɢᴇ ʙᴜᴛᴛᴏɴs (ʙᴏᴛ ᴀᴘɪ 10.3) :</b>\n"
-    "<blockquote>Put <code>{buttons}</code> anywhere in your post text to embed buttons right inside the message body!</blockquote>"
+    "<blockquote><code>Button text - popup: Text of the popup</code></blockquote>"
 )
 
 @Bot.on_callback_query(filters.regex(r"^mp_btn_menu:([a-zA-Z0-9_-]+)$"))
