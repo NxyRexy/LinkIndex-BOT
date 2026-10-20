@@ -51,7 +51,8 @@ from database.database import (
     get_channels,
     save_encoded_link,
     save_encoded_link2,
-    channels_collection
+    channels_collection,
+    is_admin
 )
 from helper_func import is_owner_or_admin, encode, decode
 
@@ -754,13 +755,118 @@ async def show_channel_details(client: Bot, callback_query: CallbackQuery):
             InlineKeyboardButton("Rᴇǫᴜᴇsᴛ Lɪɴᴋ", copy_text=CopyTextButton(text=request_link))
         ],
         [
-            InlineKeyboardButton("Bᴀᴄᴋ", callback_data=f"stored_letter:{letter}:{page}", style=ButtonStyle.PRIMARY)
+            InlineKeyboardButton("Bᴀᴄᴋ", callback_data=f"stored_letter:{letter}:{page}", style=ButtonStyle.PRIMARY),
+            InlineKeyboardButton("Dᴇʟᴇᴛᴇ", callback_data=f"stored_del_ask:{cid}:{letter}:{page}", style=ButtonStyle.DANGER)
         ]
     ])
 
     await edit_panel_message(callback_query.message, text, markup)
     await callback_query.answer()
 
+
+@Bot.on_callback_query(filters.regex(r"^stored_del_ask:(-?\d+):([^:]+):(\d+)$"))
+async def ask_delete_channel_callback(client: Bot, callback_query: CallbackQuery):
+    user_id = callback_query.from_user.id if callback_query.from_user else 0
+    if user_id != OWNER_ID and not await is_admin(user_id):
+        return await callback_query.answer("Oɴʟʏ ʙᴏᴛ ᴏᴡɴᴇʀ ᴀɴᴅ ᴀᴅᴍɪɴs ᴄᴀɴ ᴜsᴇ ᴛʜɪs!", show_alert=True)
+
+    cid = int(callback_query.matches[0].group(1))
+    letter = callback_query.matches[0].group(2)
+    page = int(callback_query.matches[0].group(3))
+
+    channel_doc = await channels_collection.find_one({"channel_id": cid})
+    title = channel_doc.get("title") if channel_doc else f"Channel {cid}"
+
+    confirm_text = (
+        "✦ <b>𝗖𝗢𝗡𝗙𝗜𝗥𝗠 𝗗𝗘𝗟𝗘𝗧𝗜𝗢𝗡</b>\n\n"
+        f"<blockquote>◍ <b>ᴛɪᴛʟᴇ</b> : {_esc(title)}\n"
+        f"◍ <b>ɪᴅ</b> : <code>{cid}</code></blockquote>\n\n"
+        "<blockquote>ⓘ <b>Aʀᴇ ʏᴏᴜ sᴜʀᴇ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ʀᴇᴍᴏᴠᴇ ᴛʜɪs ᴄʜᴀɴɴᴇʟ ғʀᴏᴍ ᴛʜᴇ ᴅᴀᴛᴀʙᴀsᴇ?</b></blockquote>"
+    )
+    confirm_markup = InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("Yᴇs, Dᴇʟᴇᴛᴇ", callback_data=f"stored_del_cf:{cid}:{letter}:{page}", style=ButtonStyle.DANGER),
+            InlineKeyboardButton("Nᴏ, Cᴀɴᴄᴇʟ", callback_data=f"stored_ch:{cid}:{letter}:{page}", style=ButtonStyle.PRIMARY)
+        ]
+    ])
+    await edit_panel_message(callback_query.message, confirm_text, confirm_markup)
+    await callback_query.answer()
+
+
+@Bot.on_callback_query(filters.regex(r"^stored_del_cf:(-?\d+):([^:]+):(\d+)$"))
+async def confirm_delete_channel_callback(client: Bot, callback_query: CallbackQuery):
+    user_id = callback_query.from_user.id if callback_query.from_user else 0
+    if user_id != OWNER_ID and not await is_admin(user_id):
+        return await callback_query.answer("Oɴʟʏ ʙᴏᴛ ᴏᴡɴᴇʀ ᴀɴᴅ ᴀᴅᴍɪɴs ᴄᴀɴ ᴜsᴇ ᴛʜɪs!", show_alert=True)
+
+    cid = int(callback_query.matches[0].group(1))
+    letter = callback_query.matches[0].group(2)
+    page = int(callback_query.matches[0].group(3))
+
+    deleted = await delete_channel(cid)
+    _chat_info_cache.pop(cid, None)
+
+    if deleted:
+        await callback_query.answer("Cʜᴀɴɴᴇʟ ʀᴇᴍᴏᴠᴇᴅ sᴜᴄᴄᴇssғᴜʟʟʏ!", show_alert=True)
+    else:
+        await callback_query.answer("Cʜᴀɴɴᴇʟ ᴡᴀs ɴᴏᴛ ғᴏᴜɴᴅ ᴏʀ ᴀʟʀᴇᴀᴅʏ ʀᴇᴍᴏᴠᴇᴅ.", show_alert=True)
+
+    # Refresh channel list for current letter
+    all_channels = await get_all_stored_channels(client)
+    matching = [c for c in all_channels if get_letter_key(c.get("title", "")) == letter]
+    matching.sort(key=lambda x: unicodedata.normalize('NFKD', str(x.get("title", ""))).lower())
+
+    total_all = len(all_channels)
+    total_cat = len(matching)
+
+    if not matching:
+        text = (
+            f"✦ <b>𝗦𝗧𝗢𝗥𝗘𝗗 𝗖𝗛𝗔𝗡𝗡𝗘𝗟𝗦 — [{letter}]</b>\n\n"
+            f"<blockquote>◍ <b>ᴛᴏᴛᴀʟ ᴄʜᴀɴɴᴇʟs</b> : {total_all}\n"
+            f"◍ <b>ᴛᴏᴛᴀʟ ɪɴ</b> [{letter}] : 0</blockquote>\n"
+            f"<blockquote>≡ Nᴏ ᴄʜᴀɴɴᴇʟs ғᴏᴜɴᴅ sᴛᴀʀᴛɪɴɢ ᴡɪᴛʜ <b>{letter}</b>.</blockquote>"
+        )
+        markup = InlineKeyboardMarkup([
+            [InlineKeyboardButton("Bᴀᴄᴋ", callback_data="stored_alpha", style=ButtonStyle.PRIMARY)]
+        ])
+        await edit_panel_message(callback_query.message, text, markup)
+        return
+
+    total_pages = max(1, (len(matching) + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = max(0, min(page, total_pages - 1))
+    start_idx = page * PAGE_SIZE
+    end_idx = start_idx + PAGE_SIZE
+    page_items = matching[start_idx:end_idx]
+
+    buttons = []
+    for item in page_items:
+        ch_id = item["channel_id"]
+        ch_title = item.get("title", f"Channel {ch_id}")
+        buttons.append([
+            InlineKeyboardButton(str(ch_title), callback_data=f"stored_ch:{ch_id}:{letter}:{page}")
+        ])
+
+    if total_pages > 1:
+        prev_page = page - 1 if page > 0 else total_pages - 1
+        next_page = page + 1 if page < total_pages - 1 else 0
+        buttons.append([
+            InlineKeyboardButton("‹‹", callback_data=f"stored_letter:{letter}:{prev_page}", style=ButtonStyle.PRIMARY),
+            InlineKeyboardButton(f"{page+1}/{total_pages}", callback_data="noop"),
+            InlineKeyboardButton("››", callback_data=f"stored_letter:{letter}:{next_page}", style=ButtonStyle.PRIMARY)
+        ])
+
+    buttons.append([
+        InlineKeyboardButton("Bᴀᴄᴋ", callback_data="stored_alpha", style=ButtonStyle.PRIMARY)
+    ])
+
+    text = (
+        f"✦ <b>𝗦𝗧𝗢𝗥𝗘𝗗 𝗖𝗛𝗔𝗡𝗡𝗘𝗟𝗦 — [{letter}]</b>\n\n"
+        f"<blockquote>◍ <b>ᴛᴏᴛᴀʟ ᴄʜᴀɴɴᴇʟs</b> : {total_all}\n"
+        f"◍ <b>ᴛᴏᴛᴀʟ ɪɴ</b> [{letter}] : {total_cat}</blockquote>\n"
+        "<blockquote>≡ Sᴇʟᴇᴄᴛ ᴀ ᴄʜᴀɴɴᴇʟ ʙᴇʟᴏᴡ ᴛᴏ ᴠɪᴇᴡ ɪᴛs ɪɴғᴏʀᴍᴀᴛɪᴏɴ ᴀɴᴅ ʟɪɴᴋs.</blockquote>"
+    )
+
+    await edit_panel_message(callback_query.message, text, InlineKeyboardMarkup(buttons))
 
 
 @Bot.on_callback_query(filters.regex(r"^noop$"))
