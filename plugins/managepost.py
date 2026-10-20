@@ -81,6 +81,20 @@ SMALL_CAPS_MAP = {
     'Z': 'ᴢ'
 }
 
+REVERSE_SMALL_CAPS_MAP = {
+    'ᴀ': 'a', 'ʙ': 'b', 'ᴄ': 'c', 'ᴅ': 'd', 'ᴇ': 'e', 'ғ': 'f', 'ɢ': 'g',
+    'ʜ': 'h', 'ɪ': 'i', 'ᴊ': 'j', 'ᴋ': 'k', 'ʟ': 'l', 'ᴍ': 'm', 'ɴ': 'n',
+    'ᴏ': 'o', 'ᴘ': 'p', 'ǫ': 'q', 'ʀ': 'r', 's': 's', 'ᴛ': 't', 'ᴜ': 'u',
+    'ᴠ': 'v', 'ᴡ': 'w', 'x': 'x', 'ʏ': 'y', 'ᴢ': 'z'
+}
+
+
+def normalize_text_chars(text: str) -> str:
+    """Converts unicode small caps back to normal ASCII characters."""
+    if not text:
+        return text
+    return ''.join(REVERSE_SMALL_CAPS_MAP.get(c, c) for c in text)
+
 
 def to_small_caps(text: str) -> str:
     """Converts a plain text string to small caps."""
@@ -238,7 +252,7 @@ def parse_buttons(raw_text: Optional[str], post_id: str = "") -> Tuple[Optional[
             if is_disabled:
                 btn_text = re.sub(r"\s*\(disabled\)\s*", "", btn_text, flags=re.IGNORECASE).strip()
 
-            btn_text = to_small_caps(btn_text.strip())
+            btn_text = normalize_text_chars(btn_text.strip())
             if not btn_text or not target:
                 continue
 
@@ -357,7 +371,7 @@ def parse_rich_buttons(raw_text: Optional[str], post_id: str = "") -> Tuple[List
             if is_disabled:
                 btn_text = re.sub(r"\s*\(disabled\)\s*", "", btn_text, flags=re.IGNORECASE).strip()
 
-            btn_text = to_small_caps(btn_text.strip())
+            btn_text = normalize_text_chars(btn_text.strip())
             if not btn_text or not target:
                 continue
 
@@ -384,7 +398,7 @@ def parse_rich_buttons(raw_text: Optional[str], post_id: str = "") -> Tuple[List
     return blocks, alerts, position
 
 
-BUTTON_MD_RE = re.compile(r"\[(?P<text>[^\]]+)\]\((?P<target>[^)]+)\)")
+BUTTON_MD_RE = re.compile(r"\[(?P<text>[^\]]+)\]\s*\((?P<target>[^)]+)\)")
 BUTTON_HTML_RE = re.compile(r"""<a\s+href=["'](?P<target>[^"']+)["']>(?P<text>[^<]+)</a>""", re.IGNORECASE)
 
 
@@ -397,12 +411,13 @@ def parse_line_buttons(line: str, post_id: str = "", current_align: str = "cente
     if not raw_line:
         return None, None, [], current_align
 
-    pure_align_match = re.fullmatch(r"\((left|center|right)\)", raw_line, re.IGNORECASE)
+    norm_line = normalize_text_chars(raw_line)
+    pure_align_match = re.fullmatch(r"\((left|center|right)\)", norm_line, re.IGNORECASE)
     if pure_align_match:
         return None, None, [], pure_align_match.group(1).lower()
 
     align = current_align
-    align_match = re.search(r"\s*\((left|center|right)\)\s*", raw_line, re.IGNORECASE)
+    align_match = re.search(r"\s*\((left|center|right)\)\s*", norm_line, re.IGNORECASE)
     if align_match:
         align = align_match.group(1).lower()
         raw_line = (raw_line[:align_match.start()] + " " + raw_line[align_match.end():]).strip()
@@ -424,7 +439,7 @@ def parse_line_buttons(line: str, post_id: str = "", current_align: str = "cente
 
     has_explicit_button_marker = any(
         target.lower().startswith("popup:") or 
-        re.search(r"\((?:red|green|blue|disabled)\)", text, re.IGNORECASE) or
+        re.search(r"\((?:red|green|blue|disabled)\)", normalize_text_chars(text), re.IGNORECASE) or
         re.match(r"^(?:red|green|blue):", target, re.IGNORECASE)
         for _, _, text, target, _ in btn_entries
     )
@@ -445,7 +460,8 @@ def parse_line_buttons(line: str, post_id: str = "", current_align: str = "cente
         btn_style = ButtonStyle.DEFAULT
         inline_btn_style = None
 
-        c_match = re.search(r"\s*\((red|green|blue)\)\s*", b_text, re.IGNORECASE)
+        norm_b_text = normalize_text_chars(b_text)
+        c_match = re.search(r"\s*\((red|green|blue)\)\s*", norm_b_text, re.IGNORECASE)
         if c_match:
             c = c_match.group(1).upper()
             if c == "RED":
@@ -473,11 +489,14 @@ def parse_line_buttons(line: str, post_id: str = "", current_align: str = "cente
                     inline_btn_style = ButtonStyle.PRIMARY
                 b_target = b_target[c_prefix.end():].strip()
 
-        is_disabled = bool(re.search(r"\s*\(disabled\)\s*", b_text, re.IGNORECASE))
-        if is_disabled:
-            b_text = re.sub(r"\s*\(disabled\)\s*", "", b_text, flags=re.IGNORECASE).strip()
+        norm_b_text = normalize_text_chars(b_text)
+        dis_match = re.search(r"\s*\(disabled\)\s*", norm_b_text, re.IGNORECASE)
+        is_disabled = bool(dis_match)
+        if is_disabled and dis_match:
+            b_text = (b_text[:dis_match.start()] + " " + b_text[dis_match.end():]).strip()
 
-        b_text = to_small_caps(b_text)
+        # Keep user's exact normal text (normalize if previously corrupted by small caps)
+        b_text = normalize_text_chars(b_text.strip())
 
         if b_target.lower().startswith("popup:"):
             alert_text = b_target[6:].strip()
@@ -1809,8 +1828,7 @@ async def cb_mp_text_replace(client: Bot, callback_query: CallbackQuery):
         "<blockquote>◍ sᴇɴᴅ ʏᴏᴜʀ ᴍᴇssᴀɢᴇ ᴅɪʀᴇᴄᴛʟʏ ɪɴ ᴅᴍ ᴡɪᴛʜɪɴ 2 ᴍɪɴᴜᴛᴇs.\n"
         "◍ ᴛᴇʟᴇɢʀᴀᴍ ǫᴜᴏᴛᴇs (ʙʟᴏᴄᴋǫᴜᴏᴛᴇ) ᴀɴᴅ ʙᴏʟᴅ ᴀʀᴇ ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ ᴄᴀᴘᴛᴜʀᴇᴅ.\n"
         "◍ <b>ʙᴜᴛᴛᴏɴs ɪɴ ᴛᴇxᴛ:</b> <code>[Button Text](https://t.me/example)</code>\n"
-        "◍ <b>ᴄᴏʟᴏʀs:</b> <code>[Button (RED)](url)</code>, <code>[Button (GREEN)](url)</code>, <code>[Button (BLUE)](url)</code>\n"
-        "◍ ʀᴇɢᴜʟᴀʀ ᴡᴏʀᴅs ᴡɪʟʟ ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ ʙᴇ ᴄᴏɴᴠᴇʀᴛᴇᴅ ᴛᴏ sᴍᴀʟʟ ᴄᴀᴘs.</blockquote>\n"
+        "◍ <b>ᴄᴏʟᴏʀs:</b> <code>[Button (RED)](url)</code>, <code>[Button (GREEN)](url)</code>, <code>[Button (BLUE)](url)</code></blockquote>\n"
         "<blockquote>≡ sᴇɴᴅ ᴛʜᴇ ᴛᴇxᴛ ɴᴏᴡ ᴏʀ ᴄʟɪᴄᴋ ʙᴀᴄᴋ ᴛᴏ ᴄᴀɴᴄᴇʟ.</blockquote>"
     )
     markup = InlineKeyboardMarkup([
@@ -2245,7 +2263,7 @@ async def handle_state_input(client: Bot, message: Message, state: dict):
         if not raw_html or raw_html.strip().startswith("/"):
             return
 
-        text_val = to_small_caps_html(raw_html.strip())
+        text_val = raw_html.strip()
 
         user_states.pop(uid, None)
         await update_managed_post(post_id, {"text": text_val})
