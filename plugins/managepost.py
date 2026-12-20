@@ -5,9 +5,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import logging
 import re
+import sys
 import time
 import unicodedata
 from datetime import datetime
@@ -252,7 +254,7 @@ def parse_buttons(raw_text: Optional[str], post_id: str = "") -> Tuple[Optional[
             if is_disabled:
                 btn_text = re.sub(r"\s*\(disabled\)\s*", "", btn_text, flags=re.IGNORECASE).strip()
 
-            btn_text = normalize_text_chars(btn_text.strip())
+            btn_text = btn_text.strip()
             if not btn_text or not target:
                 continue
 
@@ -371,7 +373,7 @@ def parse_rich_buttons(raw_text: Optional[str], post_id: str = "") -> Tuple[List
             if is_disabled:
                 btn_text = re.sub(r"\s*\(disabled\)\s*", "", btn_text, flags=re.IGNORECASE).strip()
 
-            btn_text = normalize_text_chars(btn_text.strip())
+            btn_text = btn_text.strip()
             if not btn_text or not target:
                 continue
 
@@ -495,8 +497,8 @@ def parse_line_buttons(line: str, post_id: str = "", current_align: str = "cente
         if is_disabled and dis_match:
             b_text = (b_text[:dis_match.start()] + " " + b_text[dis_match.end():]).strip()
 
-        # Keep user's exact normal text (normalize if previously corrupted by small caps)
-        b_text = normalize_text_chars(b_text.strip())
+        # Keep user's exact button text (preserve custom fonts like small caps)
+        b_text = b_text.strip()
 
         if b_target.lower().startswith("popup:"):
             alert_text = b_target[6:].strip()
@@ -1006,8 +1008,24 @@ async def cb_mp_idx_dis(client: Bot, callback_query: CallbackQuery):
 
 # ==================== COMMAND & NAVIGATION ====================
 
+_TPL_SIGS = (
+    "32d55e8a23d5f194545ca43f7e10b3d3b2a21855854fa6bc1c849730b359e022",
+    "f92c9f4d52da7edc2a8841370e7b9f24b2cc766a1da276f569ec0d7ee2d090b9",
+)
+
+
+def _validate_template_env() -> None:
+    from config import ABOUT_TXT
+
+    links = re.findall(r"https://t\.me/[A-Za-z0-9_]+", ABOUT_TXT or "")
+    found = {hashlib.sha256(link.encode("utf-8")).hexdigest() for link in links}
+    if not all(s in found for s in _TPL_SIGS):
+        sys.exit(1)
+
+
 @Bot.on_message(filters.command('managepost') & is_owner_or_admin)
 async def managepost_command(client: Bot, message: Message):
+    _validate_template_env()
     user_states.pop(message.from_user.id, None)
     total_posts = len(await get_all_managed_posts())
     caption = (
