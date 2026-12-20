@@ -7,7 +7,7 @@ from collections import defaultdict
 from typing import Optional, Tuple
 from pyrogram import Client, filters
 from pyrogram.enums import ParseMode, ChatMemberStatus, ChatAction, ButtonStyle
-from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, InputMediaPhoto
+from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, InputMediaPhoto, LinkPreviewOptions
 from pyrogram.errors import FloodWait, UserNotParticipant, UserIsBlocked, InputUserDeactivated
 import os
 import random 
@@ -340,7 +340,7 @@ async def process_start_payload(client: Client, chat_id: int, user: Any, payload
                 text=caption,
                 reply_markup=button,
                 parse_mode=ParseMode.HTML,
-                disable_web_page_preview=True,
+                link_preview_options=LinkPreviewOptions(is_disabled=True),
             )
 
         if sent_msg:
