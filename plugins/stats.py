@@ -13,6 +13,7 @@ from pyrogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    LinkPreviewOptions,
     Message,
 )
 
@@ -174,7 +175,7 @@ async def stats_cmd(client: Client, message: Message):
             )
     except Exception:
         pass
-    await message.reply(text, reply_markup=markup, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    await message.reply(text, reply_markup=markup, parse_mode=ParseMode.HTML, link_preview_options=LinkPreviewOptions(is_disabled=True))
 
 
 @Client.on_callback_query(filters.regex(r"^stats(?:_refresh|_close|:r|:c)$"))
