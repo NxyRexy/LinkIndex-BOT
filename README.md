@@ -135,3 +135,22 @@ WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss s�
 
 ---
 
+## 𝗖𝗥𝗘𝗗𝗜𝗧𝗦
+
+<div align="center">
+
+<a href="https://t.me/NyxRexy">
+  <img src="https://img.shields.io/badge/Developer-Rexy%20(@NyxRexy)-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white" alt="Developer Rexy">
+</a>
+<a href="https://t.me/ShadowedTomb">
+  <img src="https://img.shields.io/badge/Channel-@ShadowedTomb-8A2BE2?style=for-the-badge&logo=telegram&logoColor=white" alt="ShadowedTomb">
+</a>
+
+<br><br>
+
+<sub>Crafted with care by <b><a href="https://t.me/NyxRexy">Rexy</a></b> · Powered by <b><a href="https://t.me/ShadowedTomb">ShadowedTomb</a></b></sub>
+
+</div>
+
+---
+
