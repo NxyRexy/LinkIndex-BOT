@@ -23,6 +23,7 @@ from pyrogram.types import (
     ChatJoinRequest,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    LinkPreviewOptions,
     Message,
 )
 
@@ -222,7 +223,7 @@ class FSubService:
             caption,
             reply_markup=markup,
             parse_mode=ParseMode.HTML,
-            disable_web_page_preview=True,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
 
 
@@ -382,7 +383,7 @@ async def list_fsub_cmd(client: Client, message: Message):
             )
     except Exception:
         pass
-    await message.reply(text, reply_markup=markup, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    await message.reply(text, reply_markup=markup, parse_mode=ParseMode.HTML, link_preview_options=LinkPreviewOptions(is_disabled=True))
 
 
 @Client.on_message(filters.command("reqfsub") & _admin_or_sudo_filter())
