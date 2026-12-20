@@ -6,11 +6,11 @@ from logging.handlers import RotatingFileHandler
 
 # Recommended
 TG_BOT_TOKEN = os.environ.get("TG_BOT_TOKEN", "")
-APP_ID = int(os.environ.get("APP_ID", ""))
+APP_ID = int(os.environ.get("APP_ID") or 0)
 API_HASH = os.environ.get("API_HASH", "")
 
 # Main
-OWNER_ID = int(os.environ.get("OWNER_ID", ""))
+OWNER_ID = int(os.environ.get("OWNER_ID") or 0)
 PORT = os.environ.get("PORT", "8080")
 
 # Database
@@ -22,9 +22,9 @@ TG_BOT_WORKERS = int(os.environ.get("TG_BOT_WORKERS", "40"))
 #--- ---- ---- --- --- --- - -- -  - - - - - - - - - - - --  - -
 
 # Start and About pic
-START_PIC = os.environ.get("START_PIC", "https://iili.io/njmJBXn.jpg")
+START_PIC = os.environ.get("START_PIC", "")
 START_IMG = START_PIC
-ABOUT_PIC = os.environ.get("ABOUT_PIC", "https://iili.io/nwKP2WX.jpg")
+ABOUT_PIC = os.environ.get("ABOUT_PIC", "")
 FORCE_PIC = os.environ.get("FORCE_PIC", START_PIC)
 # Messages
 START_MSG: str = (
@@ -47,7 +47,7 @@ ABOUT_TXT: str = (
 
 # Logging
 LOG_FILE_NAME = "links-sharingbot.txt"
-DATABASE_CHANNEL = int(os.environ.get("DATABASE_CHANNEL", "")) # Channel where user links are stored
+DATABASE_CHANNEL = int(os.environ.get("DATABASE_CHANNEL") or 0) # Channel where user links are stored
 
 #--- ---- ---- --- --- --- - -- -  - - - - - - - - - - - --  - -
 
@@ -60,7 +60,7 @@ except ValueError:
     raise Exception("Your Admins list does not contain valid integers.")
 
 # Admin includes OWNER_ID
-if OWNER_ID not in ADMINS:
+if OWNER_ID and OWNER_ID not in ADMINS:
     ADMINS.append(OWNER_ID)
 
 
