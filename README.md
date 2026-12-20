@@ -3,7 +3,7 @@
 </h2>
 
 <p align="center">
-  <img src="https://iili.io/njmJBXn.jpg">
+  <img src="https://iili.io/o5qIPKG.jpg" alt="Link Share Pro Banner" width="100%">
 </p>
 
 ----
@@ -138,6 +138,14 @@ WEB GATEWAY   →  ᴀɪᴏʜᴛᴛᴘ ʜᴇᴀʟᴛʜ & ʀᴇᴀᴅɪɴᴇss s�
 ## 𝗖𝗥𝗘𝗗𝗜𝗧𝗦
 
 <div align="center">
+
+<a href="https://t.me/NyxRexy">
+  <img src="https://iili.io/o5qIpVe.jpg" alt="Rexy" width="110" style="border-radius: 50%;">
+</a>
+
+<br>
+
+### **Rexy**
 
 <a href="https://t.me/NyxRexy">
   <img src="https://img.shields.io/badge/Developer-Rexy%20(@NyxRexy)-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white" alt="Developer Rexy">
