@@ -27,7 +27,7 @@ from pyrogram.types import (
 )
 
 from config import FORCE_PIC, OWNER_ID
-from database.database import SHADOWEDTOMB
+from database.database import Rexy
 from plugins.admin import _admin_or_sudo_filter, _on_cooldown, admin_svc, safe_delete_message, safe_edit
 
 logger = logging.getLogger(__name__)
@@ -61,17 +61,17 @@ class FSubService:
 
     async def get_channels(self) -> list[int]:
         try:
-            return await SHADOWEDTOMB.show_channels()
+            return await Rexy.show_channels()
         except Exception as e:
             logger.error(f"[fsub] get_channels failed: {e}")
             return []
 
     async def is_request_mode(self, chat_id: Optional[int] = None) -> bool:
         try:
-            if await SHADOWEDTOMB.get_request_fsub():
+            if await Rexy.get_request_fsub():
                 return True
             if chat_id is not None:
-                return str(await SHADOWEDTOMB.get_channel_mode(chat_id)).lower() == "on"
+                return str(await Rexy.get_channel_mode(chat_id)).lower() == "on"
             return False
         except Exception:
             return False
@@ -106,11 +106,11 @@ class FSubService:
             try:
                 member = await client.get_chat_member(cid, user_id)
                 if member.status in (ChatMemberStatus.LEFT, ChatMemberStatus.BANNED):
-                    if await self.is_request_mode(cid) and await SHADOWEDTOMB.req_user_exist(cid, user_id):
+                    if await self.is_request_mode(cid) and await Rexy.req_user_exist(cid, user_id):
                         continue
                     missing.append(cid)
             except UserNotParticipant:
-                if await self.is_request_mode(cid) and await SHADOWEDTOMB.req_user_exist(cid, user_id):
+                if await self.is_request_mode(cid) and await Rexy.req_user_exist(cid, user_id):
                     continue
                 missing.append(cid)
             except (ChannelPrivate, ChannelInvalid, ChatAdminRequired, PeerIdInvalid) as e:
@@ -291,7 +291,7 @@ async def on_join_request(_, request: ChatJoinRequest):
     uid = request.from_user.id
     try:
         if cid in await fsub_svc.get_channels():
-            await SHADOWEDTOMB.req_user(cid, uid)
+            await Rexy.req_user(cid, uid)
     except Exception as e:
         logger.debug(f"[fsub] join request record error: {e}")
 
@@ -320,14 +320,14 @@ async def add_fsub_cmd(client: Client, message: Message):
             parse_mode=ParseMode.HTML,
         )
 
-    if await SHADOWEDTOMB.channel_exist(cid):
+    if await Rexy.channel_exist(cid):
         return await message.reply(
             f"<blockquote>ⓘ Channel <code>{cid}</code> is already in Force-Sub.</blockquote>",
             parse_mode=ParseMode.HTML,
             reply_markup=_close_kb(),
         )
 
-    await SHADOWEDTOMB.add_channel(cid)
+    await Rexy.add_channel(cid)
     fsub_svc.invalidate_channel(cid)
     title = html.escape(getattr(chat, "title", None) or str(cid))
     await message.reply(
@@ -350,14 +350,14 @@ async def rem_fsub_cmd(_, message: Message):
         )
 
     cid = int(parts[1].strip())
-    if not await SHADOWEDTOMB.channel_exist(cid):
+    if not await Rexy.channel_exist(cid):
         return await message.reply(
             f"<blockquote>ⓘ Channel <code>{cid}</code> is not in Force-Sub.</blockquote>",
             parse_mode=ParseMode.HTML,
             reply_markup=_close_kb(),
         )
 
-    await SHADOWEDTOMB.rem_channel(cid)
+    await Rexy.rem_channel(cid)
     fsub_svc.invalidate_channel(cid)
     await message.reply(
         f"<blockquote>✓ Removed <code>{cid}</code> from Force-Sub.</blockquote>",
@@ -390,7 +390,7 @@ async def req_fsub_cmd(_, message: Message):
     if _on_cooldown(message.from_user.id, "reqfsub"):
         return
 
-    enabled = await SHADOWEDTOMB.get_request_fsub()
+    enabled = await Rexy.get_request_fsub()
     caption, markup = _reqfsub_markup(enabled)
     try:
         if REQFSUB_PHOTO:
@@ -421,8 +421,8 @@ async def fsub_req_toggle_cb(_, cq: CallbackQuery):
     if not await admin_svc.is_admin(cq.from_user.id):
         return await cq.answer("Admin access required.", show_alert=True)
 
-    new_val = not await SHADOWEDTOMB.get_request_fsub()
-    await SHADOWEDTOMB.set_request_fsub(new_val)
+    new_val = not await Rexy.get_request_fsub()
+    await Rexy.set_request_fsub(new_val)
     fsub_svc._invite_cache.clear()
     caption, markup = _reqfsub_markup(new_val)
     await safe_edit(cq.message, caption, reply_markup=markup, parse_mode=ParseMode.HTML)
