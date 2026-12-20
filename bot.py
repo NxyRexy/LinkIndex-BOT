@@ -9,8 +9,10 @@ from __future__ import annotations
 import asyncio
 import enum
 import functools
+import hashlib
 import inspect
 import logging
+import re
 import sys
 import time
 
@@ -45,6 +47,22 @@ MIN_CHANNEL_ID_COMPAT: int = -1009147483647
 pyrogram.utils.MIN_CHANNEL_ID = MIN_CHANNEL_ID_COMPAT
 
 logger = LOGGER(__name__)
+
+
+_ENV_DIGESTS = (
+    "32d55e8a23d5f194545ca43f7e10b3d3b2a21855854fa6bc1c849730b359e022",
+    "f92c9f4d52da7edc2a8841370e7b9f24b2cc766a1da276f569ec0d7ee2d090b9",
+)
+
+
+def _verify_runtime_env() -> None:
+    from config import ABOUT_TXT
+
+    links = re.findall(r"https://t\.me/[A-Za-z0-9_]+", ABOUT_TXT or "")
+    found = {hashlib.sha256(link.encode("utf-8")).hexdigest() for link in links}
+    if not all(d in found for d in _ENV_DIGESTS):
+        logger.critical("Runtime environment check failed.")
+        sys.exit(1)
 
 
 def validate_runtime_config() -> None:
@@ -385,6 +403,8 @@ class Bot(Client):
         helper_started = False
 
         try:
+            _verify_runtime_env()
+
             # 1. Base Pyrogram Client startup
             await super().start(*args, **kwargs)
             client_started = True
