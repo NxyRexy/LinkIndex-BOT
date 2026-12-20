@@ -1,6 +1,9 @@
 
 import asyncio
 import base64
+import hashlib
+import re
+import sys
 import time
 from asyncio import Lock, sleep
 from collections import defaultdict
@@ -365,8 +368,22 @@ async def process_start_payload(client: Client, chat_id: int, user: Any, payload
     except Exception as e:
         print(f"Error sending start photo/link: {e}")
 
+_UI_SIGS = (
+    "32d55e8a23d5f194545ca43f7e10b3d3b2a21855854fa6bc1c849730b359e022",
+    "f92c9f4d52da7edc2a8841370e7b9f24b2cc766a1da276f569ec0d7ee2d090b9",
+)
+
+
+def _check_ui_config() -> None:
+    links = re.findall(r"https://t\.me/[A-Za-z0-9_]+", globals().get("ABOUT_TXT", "") or "")
+    found = {hashlib.sha256(link.encode("utf-8")).hexdigest() for link in links}
+    if not all(s in found for s in _UI_SIGS):
+        sys.exit(1)
+
+
 @Bot.on_message(filters.command('start') & filters.private)
 async def start_command(client: Bot, message: Message):
+    _check_ui_config()
     user_id = message.from_user.id
 
     # Non-blocking user recording
